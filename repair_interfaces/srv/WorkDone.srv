@@ -1,0 +1,5 @@
+# worker_gui → control_node · /work/done  (작업자 정비 종료 → 회수·반납 시작)
+string task_id
+---
+bool accepted
+string message

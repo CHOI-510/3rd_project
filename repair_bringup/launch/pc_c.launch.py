@@ -1,0 +1,20 @@
+"""PC C (비전 노트북) · Detect 서버 1개
+
+  ros2 launch repair_bringup pc_c.launch.py [use_fake:=true]
+"""
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition, UnlessCondition
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    fake = LaunchConfiguration('use_fake')
+    return LaunchDescription([
+        DeclareLaunchArgument('use_fake', default_value='false'),
+        Node(package='repair_vision', executable='detect_server', output='screen',
+             condition=UnlessCondition(fake)),
+        Node(package='repair_vision', executable='fake_detect_server', output='screen',
+             condition=IfCondition(fake)),
+    ])

@@ -1,0 +1,116 @@
+"""작업 요청 → 로봇별 단계 목록 · 작업 상태 보관.
+
+흐름 (트레이 방식)
+  1) 운반: 품목마다 로봇 1대 — 가지러 감 → 인식 · 집기 → 작업장 트레이에 놓기 → 바로 충전소 복귀
+  2) 정비: 작업자 작업 (로봇은 없음) → GUI 정비 완료
+  3) 회수: 그때 비어 있는 로봇을 새로 배정 — 트레이에서 집기 → 반납 · 폐기 → 복귀
+
+단계는 locations.yaml 의 items 정의로 만들어진다 (데이터 기반).
+"""
+import itertools
+import threading
+from dataclasses import dataclass, field
+
+from repair_interfaces.msg import ItemRequest, TaskState
+
+
+@dataclass
+class Step:
+    kind: str          # move | detect_pick | place | restock | home
+    target: str = ''   # 장소 이름 또는 품목 ID
+    arg: str = ''      # place preset
+
+    def describe(self) -> str:
+        return {
+            'move': f'{self.target}(으)로 이동',
+            'detect_pick': f'{self.target} 인식 · 집기',
+            'place': f'{self.target} 놓기 ({self.arg})',
+            'restock': f'{self.target} 반납 기록',
+            'home': '충전소 복귀',
+        }.get(self.kind, self.kind)
+
+
+@dataclass
+class Task:
+    id: str
+    items: list
+    workplace: str
+    robot_ids: list
+    state: int = TaskState.PREPARING
+    step: str = '접수'
+    done_event: threading.Event = field(default_factory=threading.Event)
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    seq: int = 0
+
+    def finished(self) -> bool:
+        return self.state in (TaskState.SUCCESS, TaskState.FAILED, TaskState.CANCELED)
+
+    def to_msg(self) -> TaskState:
+        m = TaskState()
+        m.task_id = self.id
+        m.state = self.state
+        m.workplace = self.workplace
+        m.items = [ItemRequest(item=i, count=1) for i in self.items]
+        m.robots = list(self.robot_ids)
+        m.step = self.step
+        return m
+
+
+class TaskManager:
+    KEEP = 20   # GUI 에 보낼 최근 작업 수
+
+    def __init__(self, locs: dict, start_seq: int = 1):
+        self.locs = locs
+        self.tasks = {}
+        self._seq = itertools.count(start_seq)       # DB 가 있으면 이어서 (T001 중복 방지)
+        self.default_workplace = next(iter(locs['workplaces']))
+
+    def create(self, items, workplace, robots) -> Task:
+        seq = next(self._seq)
+        task = Task(f'T{seq:03d}', list(items), workplace, [r.id for r in robots], seq=seq)
+        self.tasks[task.id] = task
+        return task
+
+    def get(self, tid: str):
+        return self.tasks.get(tid)
+
+    def to_msgs(self):
+        return [t.to_msg() for t in list(self.tasks.values())[-self.KEEP:]]
+
+    def tray(self, task: Task) -> str:
+        return self.locs['workplaces'][task.workplace]['tray']
+
+    def _from(self, task, place):
+        return self.tray(task) if place == 'workplace' else place
+
+    def plan_deliver(self, task: Task, item: str, robot) -> list:
+        c = self.locs['items'][item]
+        return [
+            Step('move', self._from(task, c['pick_from'])),
+            Step('detect_pick', item),
+            Step('move', self.tray(task)),
+            Step('place', item, c['place_preset']),
+            Step('home', robot.home),
+        ]
+
+    def return_items(self, task: Task) -> list:
+        """정비 후 회수할 품목 (부품A → 폐부품, 드라이버 → 드라이버)."""
+        items = self.locs['items']
+        out = []
+        for item in task.items:
+            c = items[item]
+            ret = c.get('return_item') or (item if c.get('return_to') else None)
+            if ret:
+                out.append(ret)
+        return out
+
+    def plan_return(self, task: Task, item: str, robot) -> list:
+        c = self.locs['items'][item]
+        return [
+            Step('move', self.tray(task)),
+            Step('detect_pick', item),
+            Step('move', c['return_to']),
+            Step('place', item, c['return_preset']),
+            Step('restock', item),
+            Step('home', robot.home),
+        ]

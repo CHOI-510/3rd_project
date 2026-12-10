@@ -1,0 +1,214 @@
+"""관제 노드 진입점 (PC B).
+
+구성 요소를 조립하고, 외부 인터페이스를 연다.
+  서비스  /work/request  /work/done  /work/cancel  /robot/summon  /inventory/adjust  /control/estop
+  토픽    /control/status (SystemStatus)
+  호출    /robotN/move_to  /robotN/pick_place  /vision/detect
+  기록    ~/.ros/repair.db (재고 · 작업 이력 · 알림) — 파라미터 db_path
+
+원칙: 기능 노드끼리는 직접 통신하지 않는다. 모든 흐름은 여기를 거친다.
+"""
+import functools
+import threading
+import traceback
+
+import rclpy
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from repair_interfaces.msg import RobotState, TaskState  # noqa: F401
+from repair_interfaces.srv import InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
+from std_srvs.srv import SetBool
+
+from repair_common import names
+from repair_common.config_loader import load_inventory, load_locations, load_robots
+
+from .allocator import Allocator
+from .battery_model import BatteryModel
+from .clients import DetectClient, RobotHandle
+from .db import RepairDB, default_path
+from .events import EventLog
+from .inventory import Inventory
+from .move_backend import make_backend
+from .reservations import Reservations
+from .scenario_fsm import ScenarioRunner, SummonRunner
+from .status_monitor import StatusMonitor
+from .task_manager import TaskManager
+
+
+def safe(handler):
+    """서비스 콜백에서 예외가 나도 관제 노드가 죽지 않게: 로그 남기고 거절 응답."""
+    @functools.wraps(handler)
+    def wrapper(self, req, res):
+        try:
+            return handler(self, req, res)
+        except Exception as ex:
+            self.get_logger().error(f'{handler.__name__} 예외: {ex}\n{traceback.format_exc()}')
+            for field, value in (('accepted', False), ('success', False), ('message', f'관제 내부 오류: {ex}')):
+                if hasattr(res, field):
+                    setattr(res, field, value)
+            return res
+    return wrapper
+
+
+class ControlNode(Node):
+    def __init__(self):
+        super().__init__('control_node')
+        self.cb = ReentrantCallbackGroup()
+        self.lock = threading.RLock()
+        self.estop = False
+
+        self.db = RepairDB(self.declare_parameter('db_path', default_path()).value)
+        self.events = EventLog(self.get_logger(), self.db)
+
+        self.locs = load_locations()
+        robots_cfg = load_robots()
+        self.robots = {rid: RobotHandle(self, rid, rc, self.locs, self.cb)
+                       for rid, rc in robots_cfg['robots'].items()}
+        self.detector = DetectClient(self, self.cb)
+        self.tasks = TaskManager(self.locs, start_seq=self.db.next_task_seq())
+        self.allocator = Allocator(robots_cfg['battery']['assign_min'])
+        self.battery = BatteryModel(robots_cfg['battery'])
+        self.inventory = Inventory(self.db.load_inventory(load_inventory()), on_change=self.db.save_inventory)
+        self.reservations = Reservations()
+        for r in self.robots.values():
+            self.reservations.try_acquire(r.home, r.id)
+        self.mover = make_backend(self.declare_parameter('move_backend', 'reservations').value, self)
+        self.monitor = StatusMonitor(self, self.cb)
+
+        self.create_service(WorkRequest, names.WORK_REQUEST, self.on_work_request, callback_group=self.cb)
+        self.create_service(WorkDone, names.WORK_DONE, self.on_work_done, callback_group=self.cb)
+        self.create_service(TaskCancel, names.TASK_CANCEL, self.on_task_cancel, callback_group=self.cb)
+        self.create_service(Summon, names.SUMMON, self.on_summon, callback_group=self.cb)
+        self.create_service(InventoryAdjust, names.INVENTORY_ADJUST, self.on_inventory_adjust, callback_group=self.cb)
+        self.create_service(SetBool, names.ESTOP, self.on_estop, callback_group=self.cb)
+
+        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대 · 이동 {self.mover.name} · DB {self.db.path}')
+
+    # ── 작업 지시
+    @safe
+    def on_work_request(self, req, res):
+        items = [r.item for r in req.items for _ in range(max(1, r.count))]
+        workplace = req.workplace or self.tasks.default_workplace
+        with self.lock:
+            err = self._validate(items, workplace)
+            robots = None if err else self.allocator.pick(self.robots, len(items), req.robot_ids)
+            if not err and robots is None:
+                err = '배정 가능한 로봇 없음 (대기 중 · 배터리 기준 확인)'
+            if err:
+                res.accepted, res.message = False, err
+                self.events.warn(f'작업 거절: {err}')
+                return res
+            task = self.tasks.create(items, workplace, robots)
+            self.db.task_created(task, task.seq)
+            for item in items:
+                self.inventory.take(item)
+            for r in robots:
+                r.task_id = task.id
+        ScenarioRunner(self, task, robots).start()
+        pairs = ', '.join(f'{i}→{r.id}' for i, r in zip(items, robots))
+        res.accepted, res.task_id, res.message = True, task.id, f'{task.id} 접수 · {pairs}'
+        self.events.info(res.message, task_id=task.id)
+        return res
+
+    def _validate(self, items, workplace):
+        if not items:
+            return '품목 없음'
+        known = self.locs['items']
+        for i in items:
+            if i not in known or known[i]['pick_from'] == 'workplace':
+                return f'요청할 수 없는 품목: {i}'
+        if workplace not in self.locs['workplaces']:
+            return f'없는 작업장: {workplace}'
+        lack = self.inventory.lacking(items)
+        if lack:
+            return f'재고 부족: {lack}'
+        return None
+
+    @safe
+    def on_work_done(self, req, res):
+        task = self.tasks.get(req.task_id)
+        if task is None or task.finished():
+            res.accepted, res.message = False, f'진행 중인 작업 아님: {req.task_id}'
+            return res
+        task.done_event.set()
+        if task.state == TaskState.ASSISTING:
+            res.message = f'{task.id} 정비 완료 → 회수 로봇 배정'
+        else:
+            res.message = f'{task.id} 정비 완료 접수 (운반이 끝나면 바로 회수 시작)'
+        res.accepted = True
+        self.events.info(res.message, task_id=task.id)
+        return res
+
+    @safe
+    def on_task_cancel(self, req, res):
+        task = self.tasks.get(req.task_id)
+        if task is None or task.finished():
+            res.accepted, res.message = False, f'진행 중인 작업 아님: {req.task_id}'
+            return res
+        task.cancel_event.set()
+        for r in self.robots.values():
+            if r.task_id == task.id:
+                r.cancel()
+        res.accepted, res.message = True, f'{task.id} 취소 → 로봇 충전소 복귀'
+        self.events.warn(res.message, task_id=task.id)
+        return res
+
+    # ── 소환
+    @safe
+    def on_summon(self, req, res):
+        r = self.robots.get(req.robot_id)
+        if r is None or req.location not in self.locs['locations']:
+            res.accepted, res.message = False, '로봇 또는 장소 이름 확인'
+            return res
+        with self.lock:
+            if not (r.available() or (r.task_id == '' and r.state == RobotState.FAILED)):
+                res.accepted, res.message = False, f'{r.id} 작업 중 · 소환 불가'
+                return res
+            r.state = RobotState.MOVING
+        SummonRunner(self, r, req.location).start()
+        res.accepted, res.message = True, f'{r.id} → {req.location}'
+        self.events.info(f'소환 {res.message}', robot_id=r.id)
+        return res
+
+    # ── 재고
+    @safe
+    def on_inventory_adjust(self, req, res):
+        with self.lock:
+            count = self.inventory.adjust(req.item, req.delta)
+        if count is None:
+            res.accepted, res.message = False, f'{req.item}: 없는 품목이거나 0 미만'
+        else:
+            res.accepted, res.count, res.message = True, count, f'{req.item} = {count}'
+            self.events.info(f'재고 조정 {req.item} {req.delta:+d} → {count}')
+        return res
+
+    # ── 비상정지
+    @safe
+    def on_estop(self, req, res):
+        self.estop = bool(req.data)
+        for r in self.robots.values():
+            r.set_estop(self.estop)
+        res.success = True
+        res.message = '비상정지' if self.estop else '비상정지 해제'
+        self.events.warn(res.message)
+        return res
+
+
+def main():
+    rclpy.init()
+    node = ControlNode()
+    ex = MultiThreadedExecutor(num_threads=8)
+    ex.add_node(node)
+    try:
+        ex.spin()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.db.close()
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

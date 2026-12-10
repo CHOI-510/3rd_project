@@ -1,0 +1,6 @@
+# control_node → vision · /vision/detect  (비전 서버 1개가 로봇 4대 카메라 공용)
+string robot_id     # 어느 로봇 손목 카메라
+string item
+---
+bool success
+geometry_msgs/PoseStamped pose   # frame_id = <robot_id>/base_link (팔 base 기준)

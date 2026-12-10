@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>repair_gui</name>
+  <version>0.1.0</version>
+  <description>작업자 · 관리자 GUI (PC B) — 작업 지시 · 소환 · 로봇 상태 · 재고</description>
+  <maintainer email="team@example.com">B2</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>python3-pyqt5</exec_depend>
+  <exec_depend>repair_interfaces</exec_depend>
+  <exec_depend>repair_common</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

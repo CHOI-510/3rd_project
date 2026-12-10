@@ -1,0 +1,28 @@
+# colcon (보통 <ws>/ 에 생겨서 레포 밖이지만, 레포 안에서 빌드했을 때 대비)
+build/
+install/
+log/
+
+# python
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# 큰 파일 — Git LFS 쓸지 금요일에 결정. 그 전까진 드라이브 공유 + README 에 경로
+isaacpjt/repair_shop/assets/*
+!isaacpjt/repair_shop/assets/.gitkeep
+repair_vision/models/*
+!repair_vision/models/.gitkeep
+*.usd
+*.usda
+*.usdc
+*.pt
+*.db3
+*.db
+*.db-wal
+*.db-shm
+rosbag*/
+
+# 각자 PC 설정
+.vscode/
+*.local.xml

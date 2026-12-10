@@ -1,0 +1,67 @@
+"""yaml 일관성 검사 — 좌표 · 이름을 고친 뒤 PR 전에 꼭 돌린다.
+장소 이름 오타 하나면 통합 날 로봇이 KeyError 로 멈추기 때문.
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
+os.environ.setdefault('REPAIR_CONFIG_DIR', os.path.abspath(os.path.join(HERE, '..', 'config')))
+
+from repair_common.config_loader import load_inventory, load_locations, load_robots  # noqa: E402
+
+LOCS = load_locations()
+ROBOTS = load_robots()
+INV = load_inventory()
+PLACES = LOCS['locations']
+PRESETS = {'tray', 'bin', 'rack', 'observe'}
+
+
+def test_every_location_has_xyyaw():
+    for name, d in PLACES.items():
+        assert set(d) >= {'x', 'y', 'yaw'}, name
+        assert all(isinstance(d[k], (int, float)) for k in ('x', 'y', 'yaw')), name
+
+
+def test_wait_points_exist_and_are_not_chained():
+    for name, d in PLACES.items():
+        if 'wait' in d:
+            assert d['wait'] in PLACES, f'{name}: wait {d["wait"]} 없음'
+            assert 'wait' not in PLACES[d['wait']], f'{d["wait"]} 에 또 wait 가 있음'
+
+
+def test_robot_homes_exist_and_unique():
+    homes = [r['home'] for r in ROBOTS['robots'].values()]
+    assert len(homes) == len(set(homes))
+    for h in homes:
+        assert h in PLACES, h
+
+
+def test_workplace_trays_exist():
+    for wp, d in LOCS['workplaces'].items():
+        assert d.get('tray') in PLACES, f'{wp}: tray {d.get("tray")}'
+
+
+def test_items_reference_real_places_and_items():
+    items = LOCS['items']
+    for name, c in items.items():
+        assert c['pick_from'] == 'workplace' or c['pick_from'] in PLACES, name
+        if 'place_preset' in c:
+            assert c['place_preset'] in PRESETS, name
+        if 'return_to' in c:
+            assert c['return_to'] in PLACES and c['return_preset'] in PRESETS, name
+        if 'return_item' in c:
+            assert c['return_item'] in items, name
+
+
+def test_inventory_items_known():
+    for name, d in INV['inventory'].items():
+        assert name in LOCS['items'], name
+        assert d['location'] in PLACES, name
+        assert d['count'] >= 0
+
+
+def test_names_match_config():
+    from repair_common import names
+    for item in (names.PART_A, names.DRIVER, names.WASTE):
+        assert item in LOCS['items']

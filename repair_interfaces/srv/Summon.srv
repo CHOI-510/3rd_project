@@ -1,0 +1,6 @@
+# worker_gui → control_node · /robot/summon  (특정 로봇을 특정 장소로 호출 · 충전소로 보내기도 이걸로)
+string robot_id
+string location       # locations.yaml 장소 이름
+---
+bool accepted
+string message

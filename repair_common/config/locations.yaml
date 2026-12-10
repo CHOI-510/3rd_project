@@ -1,0 +1,36 @@
+# 장소 · 작업장 · 품목 정의 · frame: map · 단위 m, rad
+# !! 지금 좌표는 fake 테스트용 임시 배치. 12/11 환경 확정 후 상엽·우현이 실제 값으로 교체 !!
+# 장소 이름은 나중에 Open-RMF nav graph 의 waypoint 이름으로 그대로 쓴다.
+#
+# wait: 그 장소를 다른 로봇이 쓰고 있을 때 기다릴 곳 (통로를 막지 않는 자리로)
+#       한 장소 = 한 로봇. 관제가 예약해서 겹치지 않게 한다 (repair_control/reservations.py)
+
+locations:
+  stock:          {x: -8.0, y:  4.0, yaw:  3.14, wait: stock_wait}       # 부품 창고
+  stock_wait:     {x: -6.0, y:  1.5, yaw:  3.14}
+  tool_rack:      {x: -8.0, y: -4.0, yaw:  3.14, wait: tool_rack_wait}   # 공구 보관소
+  tool_rack_wait: {x: -6.0, y: -1.5, yaw:  3.14}
+  waste:          {x:  8.0, y: -6.0, yaw:  0.0,  wait: waste_wait}       # 폐부품 회수 구역
+  waste_wait:     {x:  6.0, y: -3.5, yaw:  0.0}
+  lift_1_tray:    {x:  1.0, y:  3.0, yaw:  1.57, wait: lift_1_wait}      # 정비구역 1 트레이 (전달 · 회수)
+  lift_1_wait:    {x:  1.0, y:  0.8, yaw:  1.57}
+  lift_2_tray:    {x:  6.0, y:  3.0, yaw:  1.57, wait: lift_2_wait}
+  lift_2_wait:    {x:  6.0, y:  0.8, yaw:  1.57}
+  charge_A:       {x: -2.0, y: -6.0, yaw: -1.57}
+  charge_B:       {x:  0.0, y: -6.0, yaw: -1.57}
+  charge_C:       {x:  2.0, y: -6.0, yaw: -1.57}
+  charge_D:       {x:  4.0, y: -6.0, yaw: -1.57}
+
+# 작업장 → 부품을 두고 가는 트레이
+workplaces:
+  lift_1: {tray: lift_1_tray}
+  lift_2: {tray: lift_2_tray}
+
+# 품목 → 가지러 갈 곳 · 놓는 자세 · 작업 후 처리
+#   return_item : 정비 후 회수할 품목 (부품A 를 가져왔으면 폐부품을 회수)
+#   return_to / return_preset : 정비 후 가져다 둘 곳
+#   pick_from: workplace → 그 작업장 트레이에서 집음
+items:
+  part_A: {name: 부품A,   pick_from: stock,     place_preset: tray, return_item: waste}
+  driver: {name: 드라이버, pick_from: tool_rack, place_preset: tray, return_to: tool_rack, return_preset: rack}
+  waste:  {name: 폐부품,   pick_from: workplace, return_to: waste, return_preset: bin}

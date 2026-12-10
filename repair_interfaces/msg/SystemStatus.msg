@@ -1,0 +1,15 @@
+# control_node → GUI (PyQt · 웹) · /control/status · 2 Hz
+builtin_interfaces/Time stamp
+bool estop
+RobotState[] robots
+TaskState[] tasks
+LocationState[] locations
+InventoryItem[] inventory
+EventEntry[] events          # 최근 알림 (오래된 것 → 최신)
+
+# 누적 통계 (DB 기준 · 끝난 작업만)
+uint32 tasks_done
+uint32 tasks_success
+uint32 tasks_failed
+float32 success_rate         # 0 ~ 1 (취소 제외)
+float32 avg_task_sec         # 성공 작업 평균 소요시간 (요청 → 회수 완료)

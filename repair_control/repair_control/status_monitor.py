@@ -1,0 +1,76 @@
+"""로봇 위치 구독 · 배터리 갱신 · SystemStatus 발행 (2 Hz) · 통계는 5초마다 DB 에서."""
+import math
+import time
+
+from geometry_msgs.msg import PoseWithCovarianceStamped
+from repair_interfaces.msg import EventEntry, LocationState, RobotState, SystemStatus
+
+from repair_common import names
+
+
+def yaw_from_quat(q) -> float:
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+class StatusMonitor:
+    def __init__(self, node, cb, period: float = 0.5):
+        self.node = node
+        self.period = period
+        self.pub = node.create_publisher(SystemStatus, names.SYSTEM_STATUS, 10)
+        for rid, r in node.robots.items():
+            node.create_subscription(
+                PoseWithCovarianceStamped, names.ns(rid, names.ROBOT_POSE),
+                lambda m, r=r: self._on_pose(r, m), 10, callback_group=cb)
+        node.create_timer(period, self._tick, callback_group=cb)
+        self._stats, self._stats_at = {}, 0.0
+
+    def _on_pose(self, robot, msg):
+        p = msg.pose.pose
+        robot.x, robot.y = p.position.x, p.position.y
+        robot.yaw = yaw_from_quat(p.orientation)
+
+    def _tick(self):
+        n = self.node
+        n.battery.update(n.robots.values(), self.period)
+        msg = SystemStatus()
+        msg.stamp = n.get_clock().now().to_msg()
+        msg.estop = n.estop
+        msg.robots = [r.to_msg() for r in n.robots.values()]
+        msg.tasks = n.tasks.to_msgs()
+        msg.locations = self._locations()
+        msg.inventory = n.inventory.to_msgs()
+        msg.events = [EventEntry(stamp=float(e['ts']), level=e['level'], robot_id=e['robot_id'] or '',
+                                 task_id=e['task_id'] or '', message=e['message']) for e in list(n.events.recent)]
+        st = self._get_stats()
+        if st:
+            msg.tasks_done = int(st['success'] + st['failed'])
+            msg.tasks_success = int(st['success'])
+            msg.tasks_failed = int(st['failed'])
+            msg.success_rate = float(st['success_rate'])
+            msg.avg_task_sec = float(st['avg_total_sec'])
+        self.pub.publish(msg)
+
+    def _get_stats(self):
+        db = getattr(self.node, 'db', None)
+        if db is not None and time.monotonic() - self._stats_at > 5.0:
+            try:
+                self._stats = db.stats()
+            except Exception:
+                pass
+            self._stats_at = time.monotonic()
+        return self._stats
+
+    def _locations(self):
+        occupied = {}
+        occupied.update(self.node.reservations.snapshot())       # 예약 = 점유 (가는 중 포함)
+        for r in self.node.robots.values():
+            if r.state == RobotState.FAILED and r.location:
+                occupied[r.location] = r.id                      # 고장 로봇 자리는 표시 유지
+        out = []
+        for name in self.node.locs['locations']:
+            m = LocationState()
+            m.name = name
+            m.robot_id = occupied.get(name, '')
+            m.state = LocationState.OCCUPIED if m.robot_id else LocationState.EMPTY
+            out.append(m)
+        return out

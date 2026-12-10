@@ -1,0 +1,18 @@
+# Isaac 쪽 설정 · 이름은 repair_common/config 의 robots.yaml · locations.yaml 과 맞춘다
+env_usd: assets/shop.usd            # 드라이브 공유 · git 에 올리지 않음
+
+camera:
+  width: 640
+  height: 480
+  rate_hz: 5
+
+robots:                             # spawn = 충전소 좌표 (locations.yaml charge_*)
+  - {name: robot1, usd: assets/robot.usd, spawn: [-2.0, -6.0, -1.57]}
+  - {name: robot2, usd: assets/robot.usd, spawn: [ 0.0, -6.0, -1.57]}
+  - {name: robot3, usd: assets/robot.usd, spawn: [ 2.0, -6.0, -1.57]}
+  - {name: robot4, usd: assets/robot.usd, spawn: [ 4.0, -6.0, -1.57]}
+
+items:                              # 품목 ID 는 repair_common/names.py 와 동일
+  - {id: part_A, usd: assets/part_a.usd, at: stock}
+  - {id: driver, usd: assets/driver.usd, at: tool_rack}
+  - {id: waste,  usd: assets/waste.usd,  at: lift_1_tray}

@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>repair_bringup</name>
+  <version>0.1.0</version>
+  <description>PC별 실행 launch · fake 전체 실행</description>
+  <maintainer email="team@example.com">B2</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>repair_common</exec_depend>
+  <exec_depend>repair_control</exec_depend>
+  <exec_depend>repair_gui</exec_depend>
+  <exec_depend>repair_navigation</exec_depend>
+  <exec_depend>repair_manipulator</exec_depend>
+  <exec_depend>repair_vision</exec_depend>
+  <exec_depend>repair_web</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

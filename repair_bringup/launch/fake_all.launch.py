@@ -1,0 +1,50 @@
+"""노트북 한 대로 전체 흐름 확인 (Isaac · Nav2 · YOLO 없이)
+
+  ros2 launch repair_bringup fake_all.launch.py [gui:=false] [web:=true] [web_port:=8080] [reset_db:=false]
+
+fake 기록은 /tmp/repair_fake.db 에 따로 쌓이고, 실행할 때마다 새로 시작한다 (reset_db:=false 면 이어서).
+
+로봇 4대분 fake 주행 · 팔 + fake 비전 1개 + 관제 + GUI.
+실패 테스트: ros2 param set /robot1/fake_pick_place_server fail_rate 0.5
+"""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+
+
+FAKE_DB = '/tmp/repair_fake.db'
+
+
+def _reset_db(context):
+    if LaunchConfiguration('reset_db').perform(context).lower() == 'true':
+        for suffix in ('', '-wal', '-shm'):
+            try:
+                os.remove(FAKE_DB + suffix)
+            except FileNotFoundError:
+                pass
+    return []
+
+
+def generate_launch_description():
+    d = os.path.join(get_package_share_directory('repair_bringup'), 'launch')
+
+    def inc(name, **args):
+        return IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(d, name)),
+                                        launch_arguments=args.items())
+
+    return LaunchDescription([
+        DeclareLaunchArgument('gui', default_value='true'),
+        DeclareLaunchArgument('web', default_value='false'),
+        DeclareLaunchArgument('web_port', default_value='8080'),
+        DeclareLaunchArgument('reset_db', default_value='true'),
+        OpaqueFunction(function=_reset_db),
+        inc('pc_a.launch.py', use_fake='true'),
+        inc('pc_c.launch.py', use_fake='true'),
+        inc('pc_b.launch.py', gui=LaunchConfiguration('gui'), web=LaunchConfiguration('web'),
+            web_port=LaunchConfiguration('web_port'),
+            db_path=FAKE_DB),                   # fake 기록이 실제 DB 에 섞이지 않게
+    ])

@@ -1,0 +1,5 @@
+# worker_gui → control_node · /work/cancel  (진행 중 goal 취소 → 로봇 충전소 복귀)
+string task_id
+---
+bool accepted
+string message

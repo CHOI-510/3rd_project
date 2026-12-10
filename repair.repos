@@ -1,0 +1,7 @@
+# 외부 레포 목록 · source setup_env.sh 가 <ws>/src/ 에 repair_project 와 나란히 받는다 (vcstool 필요: sudo apt install python3-vcstool)
+# Open-RMF 를 붙일 때 아래 주석을 풀면 된다.
+repositories: {}
+#  repair_rmf:
+#    type: git
+#    url: https://github.com/<org>/repair_rmf.git
+#    version: main

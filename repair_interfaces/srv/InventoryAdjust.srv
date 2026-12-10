@@ -1,0 +1,7 @@
+# worker_gui → control_node · /inventory/adjust  (입고 +n, 수동 출고 -n)
+string item
+int32 delta
+---
+bool accepted
+int32 count           # 조정 후 수량
+string message

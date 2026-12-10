@@ -1,0 +1,11 @@
+# control_node → manipulator · /<robot_id>/pick_place
+uint8 PICK=0
+uint8 PLACE=1
+
+uint8 mode
+string item
+geometry_msgs/PoseStamped pose   # PICK: Detect 결과 그대로
+string preset                    # PLACE: 놓기 자세 이름 ("tray", "bin", "rack")
+---
+bool success
+---

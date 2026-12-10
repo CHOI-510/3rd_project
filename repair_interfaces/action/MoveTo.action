@@ -1,0 +1,8 @@
+# control_node → navigation · /<robot_id>/move_to
+# 좌표는 control_node 가 locations.yaml 에서 꺼내 넘긴다 (주차 방향 = yaw)
+float64 x
+float64 y
+float64 yaw
+---
+bool success
+---
