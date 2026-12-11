@@ -7,8 +7,10 @@
   <maintainer email="team@example.com">B2</maintainer>
   <license>Apache-2.0</license>
 
+  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>repair_common</exec_depend>
   <exec_depend>repair_control</exec_depend>
   <exec_depend>repair_gui</exec_depend>

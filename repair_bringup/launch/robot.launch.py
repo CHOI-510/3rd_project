@@ -3,8 +3,14 @@
   ros2 launch repair_bringup robot.launch.py ns:=robot1 use_fake:=true
   부분 fake (통합 날 단계별 확인): fake_nav:=true 또는 fake_manip:=true
 """
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction,
+)
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
 
@@ -17,18 +23,37 @@ def _setup(context):
         v = LaunchConfiguration(name).perform(context).lower()
         return fake if v == '' else v == 'true'
 
+    actions = []
     nodes = []
     if flag('fake_nav'):
         nodes.append(Node(package='repair_navigation', executable='fake_move_to_server', output='screen'))
     else:
-        # TODO(우현): Nav2 bringup include (namespace=ns, map, params)
-        # TODO(팀): TF 규칙 확정 후 remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')] 여부 결정
-        nodes.append(Node(package='repair_navigation', executable='move_to_server', output='screen'))
+        nav2 = Path(get_package_share_directory('nav2_bringup'))
+        navigation = Path(get_package_share_directory('repair_navigation'))
+        # Nav2 owns its namespace and remaps /tf and /tf_static to relative names.
+        actions.append(GroupAction([
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(str(nav2 / 'launch/bringup_launch.py')),
+                launch_arguments={
+                    'namespace': ns,
+                    'use_namespace': 'True',
+                    'map': str(navigation / 'maps/shop.yaml'),
+                    'params_file': str(navigation / 'params/nav2_params.yaml'),
+                    'use_sim_time': 'true',
+                    'autostart': 'true',
+                    'use_composition': 'True',
+                }.items(),
+            ),
+        ]))
+        nodes.append(Node(
+            package='repair_navigation', executable='move_to_server', output='screen',
+            parameters=[{'use_sim_time': True}],
+        ))
     if flag('fake_manip'):
         nodes.append(Node(package='repair_manipulator', executable='fake_pick_place_server', output='screen'))
     else:
         nodes.append(Node(package='repair_manipulator', executable='pick_place_server', output='screen'))
-    return [GroupAction([PushRosNamespace(ns)] + nodes)]
+    return actions + [GroupAction([PushRosNamespace(ns)] + nodes)]
 
 
 def generate_launch_description():

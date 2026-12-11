@@ -1,7 +1,7 @@
 # Isaac 쪽 설정 · 이름은 repair_common/config 의 robots.yaml · locations.yaml 과 맞춘다
 # 0.5차: 우현 장면(우리맵) 하나에 상엽 팔 동작을 합친다. 장면에 이미 로봇 · 소품이 있으면 env_usd 만 열고 스폰은 건너뛴다.
 
-env_usd: assets/environment_setting.usd   # 팀 환경 파일 (드라이브 공유 · git 에 올리지 않음) · 우현이 ROS2 그래프 넣은 새 버전으로 교체
+env_usd: assets/environment_setting_robot1_nav_05.usd  # 팀 드라이브 공유
 spawn_from_config: false            # true = 아래 robots/items 를 스크립트가 배치 · false = env_usd 안에 이미 있음
 build_graphs: false                 # false = 장면에 저장된 ROS2 그래프 사용 (우현 장면) · true = graphs.py 로 생성
 
