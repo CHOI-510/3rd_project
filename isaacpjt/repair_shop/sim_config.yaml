@@ -2,7 +2,7 @@
 # 0.5차: 우현 장면(우리맵) 하나에 상엽 팔 동작을 합친다. 장면에 이미 로봇 · 소품이 있으면 env_usd 만 열고 스폰은 건너뛴다.
 
 env_usd: assets/environment_setting_robot1_nav_05.usd  # 팀 드라이브 공유
-spawn_from_config: false            # true = 아래 robots/items 를 스크립트가 배치 · false = env_usd 안에 이미 있음
+spawn_from_config: true             # true = robots 의 clone_from 을 robot1 에서 복제 (1차 4대) · false = env_usd 그대로
 build_graphs: false                 # false = 장면에 저장된 ROS2 그래프 사용 (우현 장면) · true = graphs.py 로 생성
 
 camera:
@@ -10,13 +10,16 @@ camera:
   height: 480
   rate_hz: 5
 
-robots:                             # spawn = 충전소 좌표 (locations.yaml charge_*) · 0.5차는 robot1 만
+robots:                             # 1차: 4대 띄우고 2대 출동 · spawn = world_layout ChargingArea/RobotN · locations charge_A~D 와 같게
   - name: robot1
-    usd: assets/robot.usd
-    spawn: [-2.0, -6.0, -1.57]
-    prim: /World/robot1                              # 장면 안 로봇 루트 prim (우현 장면 기준으로 수정)
-    tcp_prim: /World/robot1/gripper_center              # 그리퍼 기준 프레임 (2F-140 손가락 사이 · 상엽 확인)
-  # - {name: robot2, usd: assets/robot.usd, spawn: [ 0.0, -6.0, -1.57], prim: /World/robot2, tcp_prim: /World/robot2/ur10e/tool0}
+    prim: /World/robot1                              # 장면 안 로봇 루트 prim (주행해도 이 prim 은 스폰 자리에 남음 → 팔은 base_link 기준)
+    graph: /World/Robot1ROS2                         # 장면에 저장된 robot1 ROS2 그래프
+    spawn: [-15.5, -7.7, 1.570796]                   # 장면 속 robot1 실제 위치 (복제 위치 계산 기준)
+    tcp_prim: /World/robot1/gripper_center           # 그리퍼 기준 프레임
+    # clone_extra: []                                # 로봇 prim 밖에 있는 센서 등 같이 복제할 경로
+  - {name: robot2, clone_from: robot1, spawn: [-12.5, -7.7, 1.570796]}    # prim · graph · tcp 는 이름만 바꿔 자동
+  - {name: robot3, clone_from: robot1, spawn: [-15.5, -10.3, 1.570796]}
+  - {name: robot4, clone_from: robot1, spawn: [-12.5, -10.3, 1.570796]}
 
 # ── 팔 (arm_link.py · arm_motion.py) ─────────────────────────────
 grasp_mode: attach                  # attach = 잡는 순간 공구를 그리퍼에 붙임 (0.5차) · physics = 실제 마찰 파지 (나중 · 지환)
@@ -26,12 +29,12 @@ items:                              # 품목 ID 는 repair_common/names.py 와 �
   #   prim 이 장면에 없으면 usd 로 만들고, usd 도 없으면 작은 상자로 대신한다 → 장면을 꾸미지 않아도 된다.
   driver:
     prim: /World/items/driver
-    usd: /home/rokey/assets/spanner_Wrench.usda
+    usd: ../../repair_equipment/asset/spanner_Wrench.usda
     teleport: true
     pick_offset: [0.63, 0.44, 0.12]  # 로봇 기준 [앞 m, 왼쪽 m, 바닥에서 높이 m] · 상엽 연습 자세에 맞게
   wrench:
     prim: /World/items/wrench
-    usd: /home/rokey/assets/spanner_Wrench.usda
+    usd: ../../repair_equipment/asset/spanner_Wrench.usda
     teleport: true
     pick_offset: [0.63, 0.44, 0.12]
   # 나중 (실제 위치에서 집기): driver: {prim: /World/items/driver}   ← 팔이 장면 속 공구 위치를 읽어 감

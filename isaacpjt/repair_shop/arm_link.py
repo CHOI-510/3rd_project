@@ -157,6 +157,8 @@ def spawn_item(path, usd='', size=0.05):
     import os
     from pxr import Gf, UsdGeom, UsdPhysics
     stage = _stage()
+    if usd and not os.path.isabs(usd):            # 상대경로 = sim_config.yaml 폴더 기준
+        usd = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), usd))
     if usd and os.path.exists(usd):
         prim = stage.DefinePrim(path, 'Xform')
         prim.GetReferences().AddReference(usd)
