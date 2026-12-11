@@ -15,7 +15,8 @@
 
 원본과 새 장면에서 각각 다시 추출한 지도 YAML과 PGM은 바이트 단위로
 일치했다. 도메인 138에서 Map Server의 지도 로딩(840 × 520)을 확인했다.
-실제 주행과 `amcl_pose` 좌표 계측은 장면을 재생한 뒤 검증한다.
+장면을 재생해 `tool_rack`, `lift_1_tray`, `charge_A`의 AMCL 좌표를
+`locations.yaml`에 반영했다.
 
 도메인 138에서 `ns:=robot1 fake_nav:=false fake_manip:=true`로 시작한다.
 `/robot1/move_to`로 `tool_rack`, `lift_1_tray`, `charge_A`를 순서대로
