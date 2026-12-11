@@ -2,3 +2,4 @@
 inventory:
   part_A: {location: stock,     count: 5, min: 2}
   driver: {location: tool_rack, count: 2, min: 1}
+  wrench: {location: tool_rack, count: 2, min: 1}

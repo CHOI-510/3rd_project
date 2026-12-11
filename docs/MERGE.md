@@ -88,3 +88,30 @@ ros2 run repair_database db_report
 ## 2차 장비 후보
 
 PC A에서 [장비 fake](EQUIPMENT.md)를 독립 실행한다. 실제 환경 스폰·구동·정지·상태 검증과 관제 연결이 준비되면 팀 리뷰에서 통합 여부를 정한다.
+
+## 0.5차 통합 결과 (12/11 · 성공)
+
+robot1 · 스패너 소환 방식으로 GUI 요청 → tool_rack pick → lift_1_tray place → 복귀 → 정비 완료 → 회수 → SUCCESS 한 사이클 확인.
+
+### 실행 순서 (꼭 이 순서)
+1. PC A 터미널 1: `isaacpjt/repair_shop/run_isaac.sh` → 창 뜨면 **Play** → 팔이 접히는지 확인
+   (시스템 ROS 를 source 한 터미널에서 Isaac 을 그냥 실행하면 rclpy 충돌로 죽는다. 이 스크립트가 정리한다)
+2. PC A 터미널 2: `source setup_env.sh a && ros2 launch repair_bringup robot.launch.py ns:=robot1 fake_nav:=false fake_manip:=false`
+3. PC B: `pc_c.launch.py use_fake:=true` → `pc_b.launch.py` → GUI 에서 요청
+
+### 규칙
+- Isaac 재시작 = 터미널 2 · 관제도 재시작 (시뮬 시간 · arm_cmd 번호 초기화)
+- 통합 중 `arm_cmd` 수동 발행 금지 (번호 중복 → Isaac 이 무시). 테스트는 `901 pick wrench` 처럼 큰 번호
+- `initialpose` 는 로봇이 충전소가 아닐 때만
+
+### 통합하며 바꾼 것
+- 팔: 시작 · 매 pick/place 뒤 home(주행 자세)으로 접고 응답, 주행 중 공구가 그리퍼를 따라감 (`run_sim.py`)
+- 소환 위치: 루트 prim(스폰 자리 고정) 대신 움직이는 `base_link` 기준 (`arm_link.py`)
+- Nav2: collision_monitor Stop 끔(임시) · 라이다 0.8 m 이내 점 장애물 제외 · 속도 0.8 m/s · 회전 1.5 rad/s (`nav2_params.yaml`)
+- 관제 MoveTo 타임아웃 300 s · inventory 에 wrench · driver/wrench 모두 스패너 USD
+
+### 1차 전 TODO
+- 라이다 자기 팔 필터 → collision_monitor 재활성 / `_HOME` 을 라이다 위로
+- 작업장 출발 버벅임 · tool_rack 정차 거리
+- arm_cmd id 재시작 대응 · sim_config 절대경로 · 에셋 관리(LFS/드라이브)
+- 실제 Detect · robot2 · robots.yaml 원복

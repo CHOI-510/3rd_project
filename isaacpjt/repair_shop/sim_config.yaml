@@ -26,9 +26,14 @@ items:                              # 품목 ID 는 repair_common/names.py 와 �
   #   prim 이 장면에 없으면 usd 로 만들고, usd 도 없으면 작은 상자로 대신한다 → 장면을 꾸미지 않아도 된다.
   driver:
     prim: /World/items/driver
-    usd: ''                         # 예 /home/rokey/assets/screwdriver.usd (없으면 상자)
+    usd: /home/rokey/assets/spanner_Wrench.usda
     teleport: true
     pick_offset: [0.63, 0.44, 0.12]  # 로봇 기준 [앞 m, 왼쪽 m, 바닥에서 높이 m] · 상엽 연습 자세에 맞게
+  wrench:
+    prim: /World/items/wrench
+    usd: /home/rokey/assets/spanner_Wrench.usda
+    teleport: true
+    pick_offset: [0.63, 0.44, 0.12]
   # 나중 (실제 위치에서 집기): driver: {prim: /World/items/driver}   ← 팔이 장면 속 공구 위치를 읽어 감
 
 place_targets:                      # 놓을 곳 · 로봇 기준 offset [앞, 왼쪽, 높이] 또는 장면 prim
