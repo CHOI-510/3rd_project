@@ -91,10 +91,12 @@ def _cell(text, color=None, bold=False):
     return it
 
 
-def _table(headers):
+def _table(headers, fit=False):
     t = QtWidgets.QTableWidget(0, len(headers))
     t.setHorizontalHeaderLabels(headers)
     t.horizontalHeader().setStretchLastSection(True)
+    if fit:                                      # 상태판: 가로 스크롤 없이 칸 너비에 맞춤
+        t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
     t.verticalHeader().setVisible(False)
     t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
     t.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
@@ -108,7 +110,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.locs = load_locations()
         self.robot_ids = list(load_robots()['robots'])
         self.setWindowTitle('정비소 로봇 관제 · B2')
-        self.resize(1400, 820)
+        self.resize(1500, 840)
 
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
@@ -134,7 +136,7 @@ class MainWindow(QtWidgets.QMainWindow):
         grid = QtWidgets.QHBoxLayout()
         v.addLayout(grid, 1)
 
-        # ── 왼쪽: 작업 지시 · 소환
+        # ── 조작: 작업 지시 · 소환 · 장비 조작 (화면 오른쪽에 놓임)
         left = QtWidgets.QVBoxLayout()
         grid.addLayout(left, 1)
 
@@ -222,30 +224,32 @@ class MainWindow(QtWidgets.QMainWindow):
         gl.addLayout(row)
         mid.addWidget(g)
 
-        # ── 오른쪽: 로봇 상태 · 재고
+        # ── 상태판: 로봇 상태 · 정비구역 · 장비 상태 · 재고 (화면 왼쪽에 놓임)
         right = QtWidgets.QVBoxLayout()
         grid.addLayout(right, 2)
         g = QtWidgets.QGroupBox('로봇 상태')
         gl = QtWidgets.QVBoxLayout(g)
-        self.robot_table = _table(['로봇', '상태', '배터리', '위치', '작업'])
+        self.robot_table = _table(['로봇', '상태', '배터리', '위치', '작업'], fit=True)
+        self.robot_table.setMinimumHeight(185)                 # 4 ~ 5 줄이 스크롤 없이 보이게
         gl.addWidget(self.robot_table)
         right.addWidget(g, 1)
 
         g = QtWidgets.QGroupBox('정비구역')
         gl = QtWidgets.QVBoxLayout(g)
-        self.bay_table = _table(['구역', '상태', '차량', '리프트', '작업'])
+        self.bay_table = _table(['구역', '상태', '차량', '리프트', '작업'], fit=True)
         gl.addWidget(self.bay_table)
         right.addWidget(g, 1)
 
         g = QtWidgets.QGroupBox('장비 상태')
         gl = QtWidgets.QVBoxLayout(g)
-        self.equip_table = _table(['장비', '상태', '위치', '화물', '명령 · 단계'])
+        self.equip_table = _table(['장비', '상태', '위치', '화물', '명령 · 단계'], fit=True)
+        self.equip_table.setMinimumHeight(185)                 # 4 ~ 5 줄이 스크롤 없이 보이게
         gl.addWidget(self.equip_table)
         right.addWidget(g, 1)
 
         g = QtWidgets.QGroupBox('재고')
         gl = QtWidgets.QVBoxLayout(g)
-        self.inv_table = _table(['품목', '보관 위치', '수량', '최소'])
+        self.inv_table = _table(['품목', '보관 위치', '수량', '최소'], fit=True)
         gl.addWidget(self.inv_table)
         row = QtWidgets.QHBoxLayout()
         for label, d in (('입고 +1', 1), ('출고 -1', -1)):
@@ -263,6 +267,12 @@ class MainWindow(QtWidgets.QMainWindow):
         gl.addWidget(self.stats)
         gl.addWidget(self.alerts)
         mid.addWidget(g)
+
+        # 배치: 왼쪽 = 보기 (로봇 · 정비구역 · 장비 · 재고) · 가운데 = 작업 현황 · 알림 · 오른쪽 = 누르기 (지시 · 소환 · 장비 조작)
+        for lay in (left, mid, right):
+            grid.removeItem(lay)
+        for lay, stretch in ((right, 5), (mid, 4), (left, 0)):   # 조작 칸은 버튼 최소 폭만, 남는 폭은 상태판 · 현황에
+            grid.addLayout(lay, stretch)
 
         self.statusBar().showMessage('준비')
         self.timer = QtCore.QTimer(self)
