@@ -32,25 +32,71 @@ enable_extension('isaacsim.ros2.bridge')
 enable_extension('isaacsim.sensors.rtx')
 simulation_app.update()                      # bridge 가 켜진 뒤에 rclpy import (arm_link)
 
-from arm_link import ArmLink, ArmTask  # noqa: E402
+import time  # noqa: E402
+
+from arm_link import ArmLink, ArmTask, q_mul, q_rot, set_world_pose, world_pose  # noqa: E402
 from arm_motion import ArmMotion  # noqa: E402
 from graphs import build_robot_graph  # noqa: E402
 from spawn import load_config, spawn_world  # noqa: E402
 
 
 class RobotArm:
-    """로봇 1대의 팔 명령 처리 (명령 받기 → ArmTask 실행 → 결과 보내기)."""
+    """로봇 1대의 팔 명령 처리 (명령 받기 → ArmTask 실행 → 팔 접기 → 결과 보내기).
+
+    주행 중 팔이 몸체 밖으로 나가 있으면 Nav2 footprint 밖이라 부딪힌다.
+    그래서 시작할 때와 pick / place 가 끝날 때마다 home(주행 자세)으로 접은 뒤 결과를 보낸다.
+    잡은 공구는 동작이 없는 동안(주행 중)에도 매 프레임 그리퍼를 따라간다.
+    """
+
+    HOME_TIMEOUT = 20.0
 
     def __init__(self, world, rcfg, cfg):
         self.link = ArmLink(rcfg['name'])
         self.motion = ArmMotion(world, rcfg, cfg)
         self.rcfg, self.cfg = rcfg, cfg
-        self.held = {}                       # pick 에서 잡은 물체를 place 까지 기억
+        self.attach = cfg.get('grasp_mode', 'attach') == 'attach'
+        self.held = {}
         self.task = None
+        self.pending = None
+        self._start_home()
+
+    def _start_home(self):
+        self.homing = True
+        self.home_deadline = None             # Play 후 첫 프레임부터 셈
+
+    def _follow(self):
+        if not (self.attach and self.held.get('item') and 'offset' in self.held):
+            return
+        tcp = world_pose(self.rcfg['tcp_prim'])
+        if tcp is None:
+            return
+        dp, dq = self.held['offset']
+        set_world_pose(self.held['item'], tcp[0] + q_rot(tcp[1], dp), q_mul(tcp[1], dq))
+
+    def _busy(self):
+        nxt = self.link.take()
+        if nxt:
+            self.link.reply(nxt[0], False, 'busy')
 
     def step(self):
         self.link.spin()
+        if self.homing:
+            if self.home_deadline is None:
+                self.home_deadline = time.monotonic() + self.HOME_TIMEOUT
+            r = self.motion.home()
+            self._follow()
+            if r == 'running' and time.monotonic() < self.home_deadline:
+                self._busy()
+                return
+            if r != 'done':
+                print(f'[run_sim] {self.rcfg["name"]} 팔 접기 {r} (timeout 또는 fail) → 그대로 진행', flush=True)
+            self.homing = False
+            if self.pending:
+                self.link.reply(*self.pending)
+                self.pending = None
+            return
         if self.task is None:
+            self._follow()
             cmd = self.link.take()
             if cmd:
                 cid, op, arg = cmd
@@ -58,12 +104,11 @@ class RobotArm:
             return
         self.task.step()
         if self.task.done:
-            self.link.reply(self.task.cid, self.task.ok, self.task.reason)
+            self.pending = (self.task.cid, self.task.ok, self.task.reason)
             self.task = None
+            self._start_home()
         else:
-            nxt = self.link.take()           # 동작 중 새 명령 → 바로 busy 응답
-            if nxt:
-                self.link.reply(nxt[0], False, 'busy')
+            self._busy()
 
 
 def main():

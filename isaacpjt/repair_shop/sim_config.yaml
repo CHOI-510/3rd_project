@@ -14,8 +14,8 @@ robots:                             # spawn = 충전소 좌표 (locations.yaml c
   - name: robot1
     usd: assets/robot.usd
     spawn: [-2.0, -6.0, -1.57]
-    prim: /World/ChargingArea/Robot1                              # 장면 안 로봇 루트 prim (우현 장면 기준으로 수정)
-    tcp_prim: /World/ChargingArea/Robot1/gripper_center              # 그리퍼 기준 프레임 (2F-140 손가락 사이 · 상엽 확인)
+    prim: /World/robot1                              # 장면 안 로봇 루트 prim (우현 장면 기준으로 수정)
+    tcp_prim: /World/robot1/gripper_center              # 그리퍼 기준 프레임 (2F-140 손가락 사이 · 상엽 확인)
   # - {name: robot2, usd: assets/robot.usd, spawn: [ 0.0, -6.0, -1.57], prim: /World/robot2, tcp_prim: /World/robot2/ur10e/tool0}
 
 # ── 팔 (arm_link.py · arm_motion.py) ─────────────────────────────
@@ -26,7 +26,7 @@ items:                              # 품목 ID 는 repair_common/names.py 와 �
   #   prim 이 장면에 없으면 usd 로 만들고, usd 도 없으면 작은 상자로 대신한다 → 장면을 꾸미지 않아도 된다.
   driver:
     prim: /World/items/driver
-    usd: ''                         # 예 /home/rokey/assets/screwdriver.usd (없으면 상자)
+    usd: /home/rokey/assets/spanner_Wrench.usda
     teleport: true
     pick_offset: [0.63, 0.44, 0.12]  # 로봇 기준 [앞 m, 왼쪽 m, 바닥에서 높이 m] · 상엽 연습 자세에 맞게
   wrench:

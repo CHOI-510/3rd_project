@@ -191,6 +191,23 @@ def q_rot(q, v):
 
 
 # ── pick / place 단계 ─────────────────────────────────────────────
+def robot_base_path(rcfg):
+    """주행하면 실제로 움직이는 몸체 prim. /World/robotN 루트는 스폰 자리에 남아 있어서 쓰면 안 됨."""
+    if rcfg.get('base_prim'):
+        return rcfg['base_prim']
+    from pxr import Usd
+    root = _stage().GetPrimAtPath(rcfg.get('prim', ''))
+    if root and root.IsValid():
+        for prim in Usd.PrimRange(root):
+            if prim.GetName() in ('base_link', 'chassis_link'):
+                rcfg['base_prim'] = str(prim.GetPath())
+                print(f"[arm_link] {rcfg.get('name')} 몸체 기준 prim: {rcfg['base_prim']}", flush=True)
+                return rcfg['base_prim']
+    print(f"[arm_link] !! base_link 못 찾음 → 루트 사용: {rcfg.get('prim')}", flush=True)
+    rcfg['base_prim'] = rcfg.get('prim', '')
+    return rcfg['base_prim']
+
+
 class ArmTask:
     """매 프레임 step() 호출. done 이 True 가 되면 ok / reason 을 읽는다.
 
@@ -204,7 +221,7 @@ class ArmTask:
         self.arm = cfg['arm']
         self.attach = cfg.get('grasp_mode', 'attach') == 'attach'
         self.quat = np.array(self.arm['grasp_quat'], dtype=float)
-        base = world_pose(robot_cfg.get('prim', ''))      # grasp_quat · offset 은 '로봇이 보는 방향' 기준
+        base = world_pose(robot_base_path(robot_cfg))      # grasp_quat · offset 은 '로봇이 보는 방향' 기준
         self.base_p = base[0] if base is not None else np.zeros(3)
         self.base_yaw = yaw_quat(base[1]) if base is not None else np.array([1.0, 0, 0, 0])
         self.quat = q_mul(self.base_yaw, self.quat)
