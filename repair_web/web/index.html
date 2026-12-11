@@ -22,8 +22,10 @@ header .sub{font-size:12px;color:#b9c7dd}
 #estopBanner{display:none;background:#c8362f;color:#fff;text-align:center;font-weight:900;padding:8px}
 main{display:flex;flex-wrap:wrap;gap:16px;padding:16px 20px;align-items:flex-start}
 .col{display:flex;flex-direction:column;gap:14px;min-width:0}
-.left{flex:1 1 300px}.mid{flex:999 1 520px}.right{flex:1 1 320px}
-@media (min-width:1200px){.left{max-width:360px}.right{max-width:400px}}
+.left{flex:1 1 300px;order:1}.mid{flex:999 1 520px;order:2}.right{flex:1 1 320px;order:3}
+@media (min-width:1200px){.left{max-width:380px}.right{max-width:400px}}
+/* 좁은 화면(세로 태블릿)에서는 작업 지시가 먼저 */
+@media (max-width:899px){.right{order:0}}
 .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px}
 .card h2{margin:0 0 12px;font-size:16px;font-weight:900;display:flex;align-items:center;gap:8px}
 .card h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--blue)}
@@ -32,6 +34,7 @@ main{display:flex;flex-wrap:wrap;gap:16px;padding:16px 20px;align-items:flex-sta
 .seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:6px}
 .seg button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:9px 4px;font-size:13px;min-height:44px}
 .seg button.sel{border:2px solid var(--blue);background:#eaf1fc;font-weight:700}
+.seg button .bay{display:block;font-size:11px;font-weight:400;color:var(--muted)}.seg button .bay i{font-style:normal;font-weight:700}
 .item{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px;min-height:44px}
 .item.sel{border-color:#b9cdf0;background:#f5f8fe}
 .item input{width:20px;height:20px;accent-color:var(--blue)}
@@ -60,6 +63,13 @@ select.big{width:100%;font:inherit;border:1px solid var(--line);border-radius:8p
 .inv{display:grid;grid-template-columns:1.3fr 1fr .5fr auto;align-items:center;gap:6px 8px;font-size:13px}
 .inv .h{font-size:12px;color:var(--muted)}
 .inv .pm{display:flex;gap:4px}.inv .pm button{width:36px;height:32px;border:1px solid var(--line);background:#fff;border-radius:6px;font-weight:900}
+.eq{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.eq .t{display:flex;align-items:center;gap:8px}.eq .t .r{margin-left:auto;font-size:12px;color:var(--muted)}
+.eq .ops{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.eq .ops button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:0 12px;min-height:40px;font-weight:700;color:var(--navy)}
+.eq .ops button.stop{color:var(--red);border-color:#f1c4c0}
+.eq .ops select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:0 8px;min-height:40px;background:#fff}
+.eq .msg{font-size:12px;color:var(--muted);margin-top:6px}
 .ev{font-size:12px;line-height:1.8;max-height:220px;overflow:auto}
 .ev .warn{color:var(--amber)}.ev .error{color:var(--red)}.ev .tm{color:var(--muted)}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
@@ -89,13 +99,8 @@ select.big{width:100%;font:inherit;border:1px solid var(--line);border-radius:8p
 <main>
   <section class="col left">
     <div class="card">
-      <h2>작업 지시</h2>
-      <div class="lbl">정비구역</div>
-      <div class="seg" id="wpSeg"></div>
-      <div class="lbl">필요한 품목 · 로봇</div>
-      <div id="itemList"></div>
-      <div class="hint" id="assignHint">로봇은 배터리 기준 이상 대기 로봇 중 높은 순으로 자동 배정 · 품목마다 지정도 가능</div>
-      <button class="primary" id="btnRequest" type="button">작업 요청</button>
+      <h2>로봇 상태</h2>
+      <div id="robotList"></div>
     </div>
     <div class="card">
       <h2>로봇 소환</h2>
@@ -106,6 +111,15 @@ select.big{width:100%;font:inherit;border:1px solid var(--line);border-radius:8p
         <button class="dark" id="btnSummon" type="button">소환</button>
       </div>
       <div class="hint" id="sumHint">작업 중인 로봇은 소환할 수 없어요</div>
+    </div>
+    <div class="card">
+      <h2>재고 관리</h2>
+      <div class="inv" id="invTable"></div>
+    </div>
+    <div class="card">
+      <h2>통계 · 알림</h2>
+      <div class="stats" id="stats"></div>
+      <div class="ev" id="events"></div>
     </div>
   </section>
 
@@ -122,17 +136,17 @@ select.big{width:100%;font:inherit;border:1px solid var(--line);border-radius:8p
 
   <section class="col right">
     <div class="card">
-      <h2>로봇 상태</h2>
-      <div id="robotList"></div>
+      <h2>작업 지시</h2>
+      <div class="lbl">정비구역</div>
+      <div class="seg" id="wpSeg"></div>
+      <div class="lbl">필요한 품목 · 로봇</div>
+      <div id="itemList"></div>
+      <div class="hint" id="assignHint">로봇은 배터리 기준 이상 대기 로봇 중 높은 순으로 자동 배정 · 품목마다 지정도 가능</div>
+      <button class="primary" id="btnRequest" type="button">작업 요청</button>
     </div>
     <div class="card">
-      <h2>재고 관리</h2>
-      <div class="inv" id="invTable"></div>
-    </div>
-    <div class="card">
-      <h2>통계 · 알림</h2>
-      <div class="stats" id="stats"></div>
-      <div class="ev" id="events"></div>
+      <h2>장비 <span class="r">리프트 · 지게차 · 차량</span></h2>
+      <div id="equipList"></div>
     </div>
   </section>
 </main>

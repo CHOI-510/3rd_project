@@ -45,7 +45,7 @@
 | `manip` | repair_manipulator |
 | `vision` | repair_vision |
 | `bringup` | repair_bringup |
-| `equipment` | repair_equipment (차량 · 지게차 · 리프트, 2차 후보) |
+| `equipment` | repair_equipment (리프트 · 지게차 · 차량 서버 · fake · Isaac bridge) |
 | `isaac` | isaacpjt |
 | `repo` | README · docs/ · 규칙 · 스크립트 등 레포 전체 |
 
@@ -64,6 +64,16 @@ docs(repo): PC별 실행 순서 추가
 - 은정·지환 중 1명 승인 후 머지. 머지는 PR 을 연 사람이 한다.
 - **승인은 은정·지환 중 1명. repair_interfaces 변경은 은정 리뷰를 권장하고, 머지 후 단톡에 공지**
   세 PC 가 같은 버전이어야 통신되므로 머지되면 모두 pull → 다시 빌드.
+
+## 통합에 꼭 지킬 것
+
+- **작업 하나 = 브랜치 하나 = PR 하나.** 오래 열어 두지 말고 하루 안에 머지. 머지된 브랜치는 삭제.
+- **`repair_interfaces` 가 바뀌면** 머지 후 단톡 공지 → 모두 pull · `rm -rf build install log` · 클린 빌드. 세 PC 커밋이 같아야 통신된다.
+- **장면 USD 는 바이너리라 병합 불가** → 고치기 전에 단톡 공지 · 한 번에 한 사람. 새 에셋은 상대경로 · 100 MB 이하.
+- **로봇 URDF 는 한 곳이 원본** (Isaac · MoveIt 이 같이 씀) → 에셋 수정은 URDF 에서 ([로드맵](docs/ROADMAP.md)).
+- 이름은 `names.py` · 장소는 `locations.yaml` · 장비는 `equipment.yaml` 에서만. 하드코딩 금지.
+- PR 전 `./test.sh` (yaml · 관제 로직 · DB). 노드를 건드렸으면 `./test.sh --smoke` 도.
+- 도메인: 통합 136 · 개인 테스트는 본인 번호 (README 표). 같은 네트워크에서 같은 번호로 robot1 을 두 명이 띄우면 섞인다.
 
 ## 새 패키지를 추가할 때
 

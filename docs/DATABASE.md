@@ -16,6 +16,7 @@
 | `tasks` | `task_id` PK, `seq`, `workplace`, `items`, `robots`, `state`, `requested_at`, `assisting_at`, `finished_at`, `note` |
 | `task_steps` | `id` PK, `task_id`, `robot_id`, `step`, `ok`, `started_at`, `ended_at` |
 | `events` | `id` PK, `ts`, `level`, `robot_id`, `task_id`, `message` |
+| `equipment_log` | `id` PK, `equipment_id`, `operation`, `target`, `result`(SUCCESS · FAILED · STOPPED), `message`, `started_at`, `ended_at` |
 
 - 초기 실행 또는 새 품목 추가 시 `inventory.yaml`이 수량을 채운다. 기존 품목의 수량은 유지하며 위치와 최소 수량은 YAML 값으로 갱신한다.
 - 관제는 `MAX(seq) + 1`로 다음 작업 번호를 설정하고 최근 이벤트를 불러온다. 진행 중 작업의 FSM 재개는 구현되어 있지 않다.
@@ -30,6 +31,6 @@ ros2 run repair_database db_report --db /tmp/repair_fake.db -n 10 --csv /tmp/rep
 ros2 run repair_control db_report --db /tmp/repair_fake.db
 ```
 
-CSV는 `tasks.csv`, `steps.csv`, `events.csv`를 생성한다. 성공률은 성공/(성공+실패)다. 전체 소요 평균은 성공 작업, 운반 평균은 종료 시각과 정비 시작 시각이 있는 작업을 기준으로 한다. 실패 단계 집계는 `task_steps.ok=0`을 기준으로 한다.
+CSV는 `tasks.csv`, `steps.csv`, `events.csv`, `equipment.csv`를 생성한다. 리포트의 [장비] 절은 장비·명령별 횟수, 성공, 평균 소요(성공만)다. 성공률은 성공/(성공+실패)다. 전체 소요 평균은 성공 작업, 운반 평균은 종료 시각과 정비 시작 시각이 있는 작업을 기준으로 한다. 실패 단계 집계는 `task_steps.ok=0`을 기준으로 한다.
 
 기존 Python import `repair_control.db`와 `repair_control.db_report`는 호환 경로다. 기존 DB를 초기화해야 하는 경우 먼저 관제와 리포트를 종료하고 DB 및 남은 WAL/SHM을 함께 백업한다. [재시작 및 조회 검증](TESTING.md)

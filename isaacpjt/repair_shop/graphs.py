@@ -5,7 +5,7 @@
   구독: cmd_vel (Twist) · joint_command (JointState)
 카메라는 저주기(2~5 Hz) · 640x480 으로 시작 (GPU 부하)
 
-TODO(팀): TF 규칙 확정 후 tf 토픽을 /robotN/tf 로 낼지 frame prefix 를 붙일지 맞추기
+TF 규칙(12/11 확정): /robotN/tf · /robotN/tf_static · 프레임 이름엔 접두사 없음 (README 「결정 사항」)
 """
 
 

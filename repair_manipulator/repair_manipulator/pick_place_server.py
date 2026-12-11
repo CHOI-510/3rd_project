@@ -6,15 +6,18 @@
   관제 ──PickPlace──▶ pick_place_server ──/robotN/arm_cmd (String)──▶ Isaac
                                        ◀──/robotN/arm_result (String)──
 
-약속 (docs/04_팔_연동_약속.md)
-  arm_cmd    : "<id> pick <item>"   |  "<id> place <preset>"
+약속 (docs/INTERFACES.md 「Isaac 표준 브리지 계약」)
+  arm_cmd    : "<id> pick <item>"   |  "<id> place <preset>"  |  "<id> stop" (액션 취소 시 · Isaac 이 그 동작을 버리고 접음)
   arm_result : "<id> ok"            |  "<id> fail <이유>"
-  id 는 이 노드가 1 부터 올리는 정수. 다른 id 의 결과는 무시한다.
+  id 는 "<세션>-<번호>" (노드를 켤 때마다 세션이 바뀜 → 재시작해도 Isaac 이 이전 id 로 착각해 무시하지 않음).
+  다른 id 의 결과는 무시한다.
 
-TODO(지환 · 1차 이후): IK → joint_command 방식으로 바꿀 때는 pick()/place() 안만 바꾸면 된다.
+TODO(지환 · 1차 이후): MoveIt 으로 바꿀 때는 _send() 자리만 바뀐다 (docs/ROADMAP.md 「MoveIt」).
 """
 import itertools
+import os
 import threading
+import time
 
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
@@ -31,8 +34,10 @@ class PickPlaceServer(Node):
     def __init__(self):
         super().__init__('pick_place_server')
         self.declare_parameter('timeout', 90.0)        # 팔 동작 하나 최대 시간 (s)
+        self.declare_parameter('stop_timeout', 25.0)   # 취소 후 Isaac 이 접고 응답할 때까지 (Isaac HOME_TIMEOUT 20 s 보다 길게)
         cb = ReentrantCallbackGroup()
         self._ids = itertools.count(1)
+        self._session = f'{(int(time.time()) ^ os.getpid()) & 0xffff:04x}'
         self._lock = threading.Lock()
         self._waiting = {}                              # id → [Event, 결과 문자열]
         self._busy = False
@@ -60,9 +65,9 @@ class PickPlaceServer(Node):
         res = PickPlace.Result()
         try:
             if g.mode == PickPlace.Goal.PICK:
-                ok = self._send(gh, f'pick {g.item}')
+                ok, res.message = self._send(gh, f'pick {g.item}')
             else:
-                ok = self._send(gh, f'place {g.preset or "tray"}')
+                ok, res.message = self._send(gh, f'place {g.preset or "tray"}')
         finally:
             with self._lock:
                 self._busy = False
@@ -77,8 +82,11 @@ class PickPlaceServer(Node):
         return res
 
     # ── Isaac 과 주고받기
-    def _send(self, gh, body: str) -> bool:
-        cid = str(next(self._ids))
+    def _send(self, gh, body: str):
+        """→ (ok, message). 취소면 message 로 접기까지 확인됐는지 구분."""
+        if gh.is_cancel_requested:                       # 수락 직후 이미 취소 → Isaac 에 보내지 않음 (움직인 적 없음)
+            return False, 'stopped'
+        cid = f'{self._session}-{next(self._ids)}'
         ev = threading.Event()
         with self._lock:
             self._waiting[cid] = [ev, '']
@@ -86,21 +94,29 @@ class PickPlaceServer(Node):
         self.get_logger().info(f'→ Isaac: {cid} {body}')
 
         timeout = self.get_parameter('timeout').value
-        waited = 0.0
+        waited, stop_sent = 0.0, False
         while not ev.wait(0.1):
             waited += 0.1
             if gh.is_cancel_requested:
-                self.get_logger().warn(f'{cid} 취소 (Isaac 동작은 끝까지 갈 수 있음)')
+                self._pub.publish(String(data=f'{cid} stop'))     # Isaac 에도 중단 전달
+                self.get_logger().warn(f'{cid} 취소 → Isaac 에 stop')
+                stop_sent = True
+                ev.wait(float(self.get_parameter('stop_timeout').value))   # 접고 응답할 때까지
                 break
             if waited > timeout:
                 self.get_logger().error(f'{cid} {body} 시간 초과 ({timeout:.0f}s) · Isaac 쪽 응답 없음')
                 break
         with self._lock:
             _, result = self._waiting.pop(cid)
-        ok = result.startswith('ok')
-        if result and not ok:
-            self.get_logger().warn(f'← Isaac: {cid} {result}')
-        return ok
+        word, _, reason = result.partition(' ')
+        if word == 'ok':
+            return True, ''
+        if not result:
+            msg = 'stop_unconfirmed' if stop_sent else 'timeout'
+            self.get_logger().error(f'{cid} {msg} · 팔 상태 확인 필요')
+            return False, msg
+        self.get_logger().warn(f'← Isaac: {cid} {result}')
+        return False, reason                             # stopped · stop_home_failed · 그 밖의 실패 이유
 
     def _on_result(self, msg: String):
         parts = msg.data.strip().split(' ', 1)

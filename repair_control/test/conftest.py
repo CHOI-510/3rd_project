@@ -37,11 +37,18 @@ def _install_stubs():
     class LocationState(Msg):
         EMPTY, OCCUPIED, BLOCKED = range(3)
 
+    class EquipmentState(Msg):
+        IDLE, BUSY, FAILED, OFFLINE = range(4)
+
+    class BayState(Msg):
+        EMPTY, PARKED, IN_SERVICE, MOVING = range(4)
+
     mod('repair_interfaces')
     mod('repair_interfaces.msg', RobotState=RobotState, TaskState=TaskState, LocationState=LocationState,
-        ItemRequest=Msg, InventoryItem=Msg, SystemStatus=Msg, EventEntry=Msg)
-    mod('repair_interfaces.action', MoveTo=Msg, PickPlace=Msg)
-    mod('repair_interfaces.srv', Detect=Msg, WorkRequest=Msg, WorkDone=Msg, Summon=Msg, InventoryAdjust=Msg, TaskCancel=Msg)
+        EquipmentState=EquipmentState, BayState=BayState, ItemRequest=Msg, InventoryItem=Msg, SystemStatus=Msg, EventEntry=Msg)
+    mod('repair_interfaces.action', MoveTo=Msg, PickPlace=Msg, EquipmentTask=Msg)
+    mod('repair_interfaces.srv', Detect=Msg, WorkRequest=Msg, WorkDone=Msg, Summon=Msg, InventoryAdjust=Msg, TaskCancel=Msg,
+        EquipmentCommand=Msg)
     if 'rclpy' not in sys.modules:
         try:
             import rclpy  # noqa: F401
@@ -53,7 +60,7 @@ def _install_stubs():
 try:
     # 레포 안의 repair_interfaces/ 폴더(빌드 전 소스)도 import 는 되므로, 실제 생성된 메시지가 있는지로 판단
     from repair_interfaces.msg import EventEntry, RobotState  # noqa: F401
-    from repair_interfaces.srv import TaskCancel  # noqa: F401
+    from repair_interfaces.srv import EquipmentCommand, TaskCancel  # noqa: F401
     import rclpy.action  # noqa: F401
 except ImportError:
     for k in [k for k in sys.modules if k == 'repair_interfaces' or k.startswith('repair_interfaces.')]:

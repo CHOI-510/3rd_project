@@ -3,7 +3,10 @@
   ros2 launch repair_bringup robot.launch.py ns:=robot1 use_fake:=true
   부분 fake (통합 날 단계별 확인): fake_nav:=true 또는 fake_manip:=true
 """
+import tempfile
 from pathlib import Path
+
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -14,6 +17,22 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
 from launch_ros.parameter_descriptions import ParameterValue
+
+from repair_common.config_loader import load_locations, load_robots, location_xyyaw
+
+
+def _params_for(ns: str, src: Path) -> str:
+    """nav2_params.yaml 의 AMCL 초기 위치를 그 로봇의 충전소(robots.yaml home)로 바꾼 사본.
+    파일 하나를 4대가 같이 쓰면 robot2~4 도 robot1 자리(charge_A)에서 시작한다고 믿어 측위가 깨진다."""
+    params = yaml.safe_load(src.read_text(encoding='utf-8'))
+    home = load_robots()['robots'].get(ns, {}).get('home')
+    if home:
+        x, y, yaw = location_xyyaw(load_locations(), home)
+        amcl = params.setdefault('amcl', {}).setdefault('ros__parameters', {})
+        amcl['initial_pose'] = {'x': x, 'y': y, 'z': 0.0, 'yaw': yaw}
+    out = Path(tempfile.gettempdir()) / f'repair_nav2_{ns}.yaml'
+    out.write_text(yaml.safe_dump(params, allow_unicode=True, sort_keys=False), encoding='utf-8')
+    return str(out)
 
 
 def _setup(context):
@@ -39,7 +58,7 @@ def _setup(context):
                     'namespace': ns,
                     'use_namespace': 'True',
                     'map': str(navigation / 'maps/shop.yaml'),
-                    'params_file': str(navigation / 'params/nav2_params.yaml'),
+                    'params_file': _params_for(ns, navigation / 'params/nav2_params.yaml'),
                     'use_sim_time': 'true',
                     'autostart': 'true',
                     'use_composition': 'True',

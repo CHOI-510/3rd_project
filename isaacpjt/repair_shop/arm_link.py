@@ -4,7 +4,7 @@
 반드시 enable_extension('isaacsim.ros2.bridge') + simulation_app.update() 이후에 import 한다.
 
 약속 (docs/INTERFACES.md)
-  구독 /<ns>/arm_cmd    : "<id> pick <item>"  |  "<id> place <preset>"
+  구독 /<ns>/arm_cmd    : "<id> pick <item>"  |  "<id> place <preset>"  |  "<id> stop" (그 명령 중단)
   발행 /<ns>/arm_result : "<id> ok"           |  "<id> fail <이유>"
 
 구성
@@ -37,10 +37,15 @@ class ArmLink:
         self.node.create_subscription(String, f'/{ns}/{ARM_CMD}', self._on_cmd, 10)
         self._queue = []
         self._seen = set()           # 같은 id 두 번 실행 방지
+        self._stops = set()          # 중단 요청된 id
         print(f'[arm_link] /{ns}/{ARM_CMD} 대기')
 
     def _on_cmd(self, msg: String):
         parts = msg.data.strip().split()
+        if len(parts) == 2 and parts[1] == 'stop':
+            self._stops.add(parts[0])
+            print(f'[arm_link] ← {parts[0]} stop')
+            return
         if len(parts) != 3 or parts[1] not in ('pick', 'place'):
             print(f'[arm_link] 형식 오류 무시: "{msg.data}"')
             return
@@ -53,6 +58,9 @@ class ArmLink:
 
     def spin(self):
         rclpy.spin_once(self.node, timeout_sec=0.0)
+
+    def stop_requested(self, cid: str) -> bool:
+        return cid in self._stops
 
     def take(self):
         return self._queue.pop(0) if self._queue else None

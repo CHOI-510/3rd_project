@@ -1,9 +1,13 @@
-"""작업 실행기 (트레이 방식).
+"""작업 실행기.
 
-- 운반 · 회수 단계마다 로봇 1대 = 스레드 1개. 로봇끼리 서로 기다리지 않는다.
+- after_deliver: stay (1차 · 원래 설계) — 운반 로봇이 작업장 대기 칸에서 기다렸다가 정비 완료 시 같은 로봇이 회수.
+  return (0.5차 축소판) — 운반 후 복귀, 정비 완료 때 회수 로봇 새로 배정. (task_manager.py)
+- 동기화 ① 운반 로봇 전부 놓기 · 대기 칸 도착 → ASSISTING / 동기화 ② 회수 로봇 전부 복귀 → SUCCESS.
+- 운반 · 회수 단계마다 로봇 1대 = 스레드 1개. 단계 안에서는 로봇끼리 서로 기다리지 않는다.
 - 이동은 node.mover.go() — 기본(reservations)은 장소가 차 있으면 wait 지점에서 대기, rmf 면 RMF 가 교통 정리.
 - 단계 실패 → 그 로봇 FAILED (그 자리 유지), 작업 FAILED. 다른 로봇은 자기 일을 마치고 복귀.
-- 취소 → 진행 중 goal 취소, 각 로봇 충전소 복귀, 작업 CANCELED.
+- 취소 → 진행 중 goal 취소, 각 로봇 충전소 복귀 (대기 칸에 있던 로봇 포함), 작업 CANCELED.
+- 운반 실패 → 대기 칸에 먼저 도착한 로봇도 충전소로 돌려보낸다.
 - 비상정지로 끊긴 단계는 실패로 치지 않고, 해제되면 같은 단계부터 다시.
 - 인식 · 집기는 관제가 재시도 (최대 MAX_PICK_RETRY 회).
 - 운반 중 집기 전에 끝나면(실패 · 취소) 그 품목 재고를 되돌린다.
@@ -38,6 +42,7 @@ class ScenarioRunner:
         self.robots = robots
         self.log = node.events
         self.db = getattr(node, 'db', None)
+        self._unparked = set()        # 대기 칸이 남의 것이라 복귀한 로봇 → 회수는 재배정
 
     def start(self):
         self.task.state = TaskState.WORKING
@@ -52,35 +57,74 @@ class ScenarioRunner:
     # ── 작업 전체
     def _run(self):
         t, tm = self.task, self.node.tasks
-        ok = self._phase([(r, item, tm.plan_deliver(t, item, r), True)
-                          for r, item in zip(self.robots, t.items)])
+        stay = tm.after_deliver() == 'stay'
+        # 다른 작업 로봇이 쓰고 있는 대기 칸은 빼고 배정 (못 받은 로봇은 복귀 → 회수 때 재배정).
+        # 접수 단계에서 정비구역당 1건으로 막지만, 막힌 경로로 들어와도 교착하지 않게 한 번 더.
+        owners = self.node.reservations.snapshot()
+        mine = set(r.id for r in self.robots)
+        slots = iter([p for p in (tm.parks(t) if stay else []) if owners.get(p) in (None, *mine)])
+        jobs, stayers, rest = [], [], []         # stayers: (로봇, 회수 품목) · rest: 새로 배정할 회수 품목
+        for r, item in zip(self.robots, t.items):
+            ret = tm.return_item_of(item)
+            park = next(slots, None) if (stay and ret) else None   # 대기 칸이 모자라면 그 로봇은 복귀
+            jobs.append((r, item, tm.plan_deliver(t, item, r, park), True, park is not None))
+            if park:
+                stayers.append((r, ret))
+            elif ret:
+                rest.append(ret)
+
+        ok = self._phase(jobs)                   # 동기화 ①
+        parked = [(r, ret) for r, ret in stayers if r.task_id == t.id and r.id not in self._unparked]
+        rest += [ret for r, ret in stayers if r.id in self._unparked]
         if t.cancel_event.is_set():
+            self._release([r for r, _ in parked], '취소')
             return self._finish(TaskState.CANCELED, '취소됨')
         if not ok:
+            self._release([r for r, _ in parked], '운반 실패')
             return self._finish(TaskState.FAILED, '운반 실패 · 확인 필요')
 
-        t.state, t.step = TaskState.ASSISTING, '작업자 정비 중 (로봇 복귀)'
-        self.log.info('운반 완료 · 정비 시작', task_id=t.id)
+        t.state = TaskState.ASSISTING
+        t.step = '작업자 정비 중 (로봇 작업장 대기)' if parked else '작업자 정비 중 (로봇 복귀)'
+        self.log.info('운반 완료 · 정비 시작' + (f' · {len(parked)}대 작업장 대기' if parked else ''), task_id=t.id)
         if self.db:
             self.db.task_assisting(t)
         while not t.done_event.wait(POLL):
             if t.cancel_event.is_set():
+                self._release([r for r, _ in parked], '취소')
                 return self._finish(TaskState.CANCELED, '취소됨')
 
-        returns = tm.return_items(t)
-        if returns:
+        pairs = list(parked)
+        if rest:
             t.state, t.step = TaskState.ALLOCATING, '회수 로봇 배정 대기'
-            robots = self._allocate(len(returns))
+            robots = self._allocate(len(rest))
             if robots is None:
+                self._release([r for r, _ in parked], '취소')
                 return self._finish(TaskState.CANCELED, '취소됨')
+            pairs += list(zip(robots, rest))
+        if pairs:
             t.state = TaskState.WORKING
-            ok = self._phase([(r, item, tm.plan_return(t, item, r), False)
-                              for r, item in zip(robots, returns)])
+            if parked:
+                self.log.info(f'정비 완료 → 대기 로봇 {len(parked)}대 회수 시작', task_id=t.id)
+            ok = self._phase([(r, item, tm.plan_return(t, item, r), False, False)
+                              for r, item in pairs])  # 동기화 ②
             if t.cancel_event.is_set():
                 return self._finish(TaskState.CANCELED, '취소됨 (트레이 확인 필요)')
             if not ok:
                 return self._finish(TaskState.FAILED, '회수 실패 · 확인 필요')
         self._finish(TaskState.SUCCESS, '완료')
+
+    def _release(self, robots, why):
+        """대기 칸에 붙잡아 둔 로봇을 충전소로 돌려보낸다 (병렬)."""
+        def one(r):
+            try:
+                self._go_home(r, why)
+            finally:
+                r.task_id = ''
+        threads = [threading.Thread(target=one, args=(r,), daemon=True) for r in robots]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
 
     def _finish(self, state, step):
         self.task.state, self.task.step = state, step
@@ -113,8 +157,10 @@ class ScenarioRunner:
         return all(results.values())
 
     # ── 로봇 1대
-    def _run_robot(self, robot, item, steps, deliver, results):
+    def _run_robot(self, robot, item, steps, deliver, keep, results):
+        """keep: 성공하면 작업에 붙잡아 둔다 (작업장 대기 칸 · task_id 유지)."""
         picked = False
+        robot.guard = self.task.cancel_event.is_set       # 단계 시작 직전 취소도 잡게 (clients._run)
         try:
             for s in steps:
                 self._exec(robot, s)
@@ -123,6 +169,7 @@ class ScenarioRunner:
             results[robot.id] = True
         except Cancelled:
             results[robot.id] = False
+            robot.guard = None                             # 취소 뒤 복귀 이동은 막지 않게
             self._go_home(robot, '취소')
         except Aborted as e:
             results[robot.id] = False
@@ -134,7 +181,9 @@ class ScenarioRunner:
         finally:
             if deliver and not picked:
                 self.node.inventory.put(item)          # 출고 되돌리기
-            robot.task_id = ''
+            if not (keep and results.get(robot.id)) or robot.id in self._unparked:
+                robot.task_id = ''
+            robot.guard = None
 
     def _go_home(self, robot, why):
         self.task.step = f'{robot.label}: {why} → 충전소 복귀'
@@ -173,6 +222,20 @@ class ScenarioRunner:
             ok = self.node.mover.go(robot, s.target, self._check)
             if ok:
                 robot.state = RobotState.CHARGING
+            return ok
+        if k == 'park':
+            owner = self.node.reservations.snapshot().get(s.target)
+            if owner not in (None, robot.id):            # 다른 로봇 자리 → 트레이를 막고 기다리지 말고 복귀
+                self.log.warn(f'{s.target} 사용 중({owner}) → 대기 대신 충전소 복귀 · 회수는 재배정',
+                              robot_id=robot.id, task_id=self.task.id)
+                self._unparked.add(robot.id)
+                ok = self.node.mover.go(robot, robot.home, self._check)
+                if ok:
+                    robot.state = RobotState.CHARGING
+                return ok
+            ok = self.node.mover.go(robot, s.target, self._check)
+            if ok:
+                robot.state = RobotState.WAITING
             return ok
         if k == 'detect_pick':
             return self._detect_pick(robot, s.target)

@@ -37,6 +37,11 @@ def load_inventory() -> dict:
     return _load('inventory.yaml')
 
 
+def load_equipment() -> dict:
+    """equipment (리프트 · 지게차 · 차량 수동 조작)"""
+    return _load('equipment.yaml')
+
+
 def location_xyyaw(locs: dict, name: str):
     d = locs['locations'][name]
     return float(d['x']), float(d['y']), float(d['yaw'])

@@ -8,6 +8,10 @@
   ros2 run repair_control cli estop on | off
   ros2 run repair_control cli stock part_A 3          # 재고 +3 (음수면 출고)
   ros2 run repair_control cli smoke [--timeout 300]   # 요청 → 정비 완료 → SUCCESS 까지 자동, 실패 시 exit 1
+  ros2 run repair_control cli equip lift_1 raise      # 장비 조작 (equipment.yaml)
+  ros2 run repair_control cli equip forklift pick tire_rack
+  ros2 run repair_control cli equip vehicle enter lift_2
+  ros2 run repair_control cli equip lift_1 stop
 """
 import argparse
 import sys
@@ -15,14 +19,15 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from repair_interfaces.msg import ItemRequest, RobotState, SystemStatus, TaskState
-from repair_interfaces.srv import InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
+from repair_interfaces.msg import EquipmentState, ItemRequest, RobotState, SystemStatus, TaskState
+from repair_interfaces.srv import EquipmentCommand, InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
 from std_srvs.srv import SetBool
 
 from repair_common import names
 
 ROBOT_STATE = {v: k for k, v in vars(RobotState).items() if k.isupper() and isinstance(v, int)}
 TASK_STATE = {v: k for k, v in vars(TaskState).items() if k.isupper() and isinstance(v, int)}
+EQUIP_STATE = {v: k for k, v in vars(EquipmentState).items() if k.isupper() and isinstance(v, int)}
 
 
 class Cli(Node):
@@ -77,6 +82,10 @@ def print_status(s):
     for e in list(s.events)[-8:]:
         tag = ' '.join(x for x in (e.robot_id, e.task_id) if x)
         print(f'  {time.strftime("%H:%M:%S", time.localtime(e.stamp))} {e.level:<5} {tag:<14} {e.message}')
+    print('\n[장비]')
+    for e in getattr(s, 'equipment', []):
+        print(f'  {e.equipment_id:<9} {EQUIP_STATE.get(e.state, e.state):<8} {e.position:<14} '
+              f'{"적재" if e.holding else "-":<4} {e.command} {e.phase or e.message}')
     print('\n[재고]')
     for i in s.inventory:
         warn = '  ← 부족' if i.count <= i.min_count else ''
@@ -138,6 +147,10 @@ def main(argv=None):
     k = sub.add_parser('stock')
     k.add_argument('item')
     k.add_argument('delta', type=int)
+    q = sub.add_parser('equip')
+    q.add_argument('equipment_id')
+    q.add_argument('operation')
+    q.add_argument('target', nargs='?', default='')
     m = sub.add_parser('smoke')
     m.add_argument('--timeout', type=float, default=300.0)
     args = p.parse_args(argv if argv is not None else rclpy.utilities.remove_ros_args(sys.argv)[1:])
@@ -174,6 +187,12 @@ def main(argv=None):
         elif args.cmd == 'stock':
             res = cli.call(InventoryAdjust, names.INVENTORY_ADJUST,
                            InventoryAdjust.Request(item=args.item, delta=args.delta))
+            print(res.message)
+            code = 0 if res.accepted else 1
+        elif args.cmd == 'equip':
+            res = cli.call(EquipmentCommand, names.EQUIPMENT_COMMAND,
+                           EquipmentCommand.Request(equipment_id=args.equipment_id, operation=args.operation,
+                                                    target=args.target))
             print(res.message)
             code = 0 if res.accepted else 1
         elif args.cmd == 'smoke':

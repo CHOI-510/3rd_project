@@ -1,9 +1,13 @@
 """작업 요청 → 로봇별 단계 목록 · 작업 상태 보관.
 
-흐름 (트레이 방식)
-  1) 운반: 품목마다 로봇 1대 — 가지러 감 → 인식 · 집기 → 작업장 트레이에 놓기 → 바로 충전소 복귀
-  2) 정비: 작업자 작업 (로봇은 없음) → GUI 정비 완료
-  3) 회수: 그때 비어 있는 로봇을 새로 배정 — 트레이에서 집기 → 반납 · 폐기 → 복귀
+흐름 (locations.yaml 의 scenario.after_deliver)
+  stay (원래 설계 · 1차)
+    1) 운반: 품목마다 로봇 1대 — 가지러 감 → 인식 · 집기 → 작업장 트레이에 놓기 → 작업장 대기 칸(park)에서 WAITING
+    2) 정비: 작업자 작업 · 로봇은 옆에서 대기 (동기화 ①) → GUI 정비 완료
+    3) 회수: 같은 로봇이 트레이에서 집기 → 반납 · 폐기 → 충전소 복귀 (동기화 ②)
+  return (0.5차 축소판)
+    1) 운반 후 바로 충전소 복귀 → 3) 회수는 그때 비어 있는 로봇을 새로 배정
+  회수할 게 없는 품목을 나른 로봇은 stay 여도 바로 복귀한다.
 
 단계는 locations.yaml 의 items 정의로 만들어진다 (데이터 기반).
 """
@@ -16,7 +20,7 @@ from repair_interfaces.msg import ItemRequest, TaskState
 
 @dataclass
 class Step:
-    kind: str          # move | detect_pick | place | restock | home
+    kind: str          # move | detect_pick | place | restock | home | park
     target: str = ''   # 장소 이름 또는 품목 ID
     arg: str = ''      # place preset
 
@@ -27,6 +31,7 @@ class Step:
             'place': f'{self.target} 놓기 ({self.arg})',
             'restock': f'{self.target} 반납 기록',
             'home': '충전소 복귀',
+            'park': f'작업장 옆 대기 ({self.target})',
         }.get(self.kind, self.kind)
 
 
@@ -71,6 +76,13 @@ class TaskManager:
         self.tasks[task.id] = task
         return task
 
+    def active_in(self, workplace: str) -> str:
+        """그 작업장에서 아직 안 끝난 작업 ID · 없으면 ''. (1차: 정비구역당 진행 중 작업 1건)"""
+        for t in list(self.tasks.values()):
+            if t.workplace == workplace and not t.finished():
+                return t.id
+        return ''
+
     def get(self, tid: str):
         return self.tasks.get(tid)
 
@@ -83,26 +95,34 @@ class TaskManager:
     def _from(self, task, place):
         return self.tray(task) if place == 'workplace' else place
 
-    def plan_deliver(self, task: Task, item: str, robot) -> list:
+    def after_deliver(self) -> str:
+        """stay (작업장 옆 대기) | return (바로 복귀)."""
+        mode = (self.locs.get('scenario') or {}).get('after_deliver', 'return')
+        return mode if mode in ('stay', 'return') else 'return'
+
+    def parks(self, task: Task) -> list:
+        """그 작업장의 대기 칸 목록."""
+        return list(self.locs['workplaces'][task.workplace].get('park', []))
+
+    def plan_deliver(self, task: Task, item: str, robot, park: str = None) -> list:
+        """park 를 주면 놓은 뒤 그 대기 칸으로, 없으면 충전소로."""
         c = self.locs['items'][item]
         return [
             Step('move', self._from(task, c['pick_from'])),
             Step('detect_pick', item),
             Step('move', self.tray(task)),
             Step('place', item, c['place_preset']),
-            Step('home', robot.home),
+            Step('park', park) if park else Step('home', robot.home),
         ]
+
+    def return_item_of(self, item: str):
+        """그 품목을 운반한 뒤 회수할 품목 (부품A → 폐부품, 드라이버 → 드라이버) · 없으면 None."""
+        c = self.locs['items'][item]
+        return c.get('return_item') or (item if c.get('return_to') else None)
 
     def return_items(self, task: Task) -> list:
         """정비 후 회수할 품목 (부품A → 폐부품, 드라이버 → 드라이버)."""
-        items = self.locs['items']
-        out = []
-        for item in task.items:
-            c = items[item]
-            ret = c.get('return_item') or (item if c.get('return_to') else None)
-            if ret:
-                out.append(ret)
-        return out
+        return [ret for ret in map(self.return_item_of, task.items) if ret]
 
     def plan_return(self, task: Task, item: str, robot) -> list:
         c = self.locs['items'][item]

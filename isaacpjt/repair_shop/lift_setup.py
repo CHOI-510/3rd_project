@@ -1,0 +1,172 @@
+"""차량 리프트 설정 · 통합 장면에 배치 (PC A · isaac_python 전용) — 상엽 carlift_test.py 에서 옮김.
+
+원본: repair_equipment/carlift_test.py (repair_world_12.11.usd 에서 Script Editor 로 리프트 1대 설정 · 상승 검증)
+바뀐 점
+  - configure(): 경로 하드코딩(/World/car_lift · /World/LiftSonata) → 인자로 (새 장면에서 리프트를 처음 설정할 때)
+  - spawn_lift(): 통합 장면은 파일을 고치지 않고, run_sim 이 Play 전에 데모 장면의 설정 끝난 리프트(+차량)를
+    Station1 · Station2 자리에 '참조로 불러온다' (장면 USD 는 바이너리라 병합 안 됨 → 세션 중에만 · 저장 안 함)
+  - Station 자리의 임시 상자(LiftBase · LiftPost0/1 · Car 상자)는 끈다
+  - 높이는 원본처럼 PhysX 강체 위치로 읽는다 (carriage_height)
+
+sim_config.yaml
+  equipment:
+    lift_1: {kind: lift, spawn: {station: /World/Station1, car: true}}   # 차량(Sonata)까지 올림
+    lift_2: {kind: lift, spawn: {station: /World/Station2}}
+"""
+import os
+
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSET = os.path.normpath(os.path.join(HERE, '..', '..', 'repair_equipment', 'asset'))
+LIFT_USD = os.path.join(ASSET, 'car-lift.usdc')
+CAR_USD = os.path.join(ASSET, 'Sonata_Maintenance_V5.usda')
+DEMO_USD = os.path.normpath(os.path.join(HERE, '..', '..', 'repair_equipment', 'repair_world_12.11.usd'))
+TRAVEL = 0.45                      # 리프트 최대 상승 (m) · 원본 값
+PLACEHOLDERS = ('LiftBase', 'LiftPost0', 'LiftPost1')
+
+
+def configure(stage, lift: Sdf.Path, car: Sdf.Path = None, travel: float = TRAVEL):
+    """리프트 본체(고정) · 캐리지(프리즘 조인트 + drive) · 패드 충돌체 · (선택) 차량을 설정.
+    lift = car-lift.usdc 안의 car_lift prim (자식: car_lift_body · car_lift_carriage). 반환 (캐리지 경로, drive)."""
+    joint_path = lift.AppendChild('LiftPrismaticJoint')
+    body = stage.GetPrimAtPath(lift.AppendChild('car_lift_body'))
+    carriage = stage.GetPrimAtPath(lift.AppendChild('car_lift_carriage'))
+    mesh = stage.GetPrimAtPath(carriage.GetPath().AppendChild('car_lift_carriage'))
+    assert body and carriage and mesh, f'{lift} 아래 car_lift_body · car_lift_carriage 없음'
+    if stage.GetPrimAtPath(joint_path):          # 이미 설정된 리프트 (예: repair_world_12.11.usd)
+        return carriage.GetPath(), UsdPhysics.DriveAPI(stage.GetPrimAtPath(joint_path), 'linear')
+
+    cache = UsdGeom.XformCache()
+    body_world = cache.GetLocalToWorldTransform(body)
+    carriage_world = cache.GetLocalToWorldTransform(carriage)
+    mesh_world = cache.GetLocalToWorldTransform(mesh)
+    origin = carriage_world.ExtractTranslation()
+
+    UsdPhysics.RigidBodyAPI.Apply(body).CreateKinematicEnabledAttr(True)
+    for child in body.GetChildren():
+        if child.IsA(UsdGeom.Mesh):
+            UsdPhysics.CollisionAPI.Apply(child)
+    UsdPhysics.RigidBodyAPI.Apply(carriage)
+    UsdPhysics.MassAPI.Apply(carriage).CreateMassAttr(240.0)
+
+    joint = UsdPhysics.PrismaticJoint.Define(stage, joint_path)
+    joint.CreateBody0Rel().SetTargets([body.GetPath()])
+    joint.CreateBody1Rel().SetTargets([carriage.GetPath()])
+    joint.CreateCollisionEnabledAttr(False)
+    for matrix, pos, rot in (
+        (body_world, joint.CreateLocalPos0Attr(), joint.CreateLocalRot0Attr()),
+        (carriage_world, joint.CreateLocalPos1Attr(), joint.CreateLocalRot1Attr()),
+    ):
+        pos.Set(Gf.Vec3f(matrix.GetInverse().Transform(origin)))
+        rot.Set(Gf.Quatf(matrix.ExtractRotationQuat().GetInverse()))
+    joint.CreateAxisAttr('Z')
+    joint.CreateLowerLimitAttr(0.0)
+    joint.CreateUpperLimitAttr(travel)
+    drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), 'linear')
+    drive.CreateTypeAttr('force')
+    drive.CreateStiffnessAttr(400000.0)
+    drive.CreateDampingAttr(60000.0)
+    drive.CreateMaxForceAttr(50000.0)
+    drive.CreateTargetPositionAttr(0.0)
+    drive.CreateTargetVelocityAttr(0.0)
+
+    # 차량이 닿는 네 패드 윗면에 맞춘 충돌체 (원본 그대로)
+    points = [mesh_world.Transform(Gf.Vec3d(p)) for p in UsdGeom.Mesh(mesh).GetPointsAttr().Get()]
+    pads = []
+    for x_sign, y_sign in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+        quadrant = [p for p in points
+                    if (p[0] - origin[0]) * x_sign > 0 and (p[1] - origin[1]) * y_sign > 0.85]
+        top = max(p[2] for p in quadrant)
+        surface = [p for p in quadrant if p[2] > top - 0.0001]
+        x, y = [(min(p[i] for p in surface) + max(p[i] for p in surface)) / 2 for i in (0, 1)]
+        pads.append(Gf.Vec3d(x, y, top))
+        pad = UsdGeom.Cylinder.Define(stage, carriage.GetPath().AppendChild(f'LiftPad{len(pads)}'))
+        pad.CreateAxisAttr('Z')
+        pad.CreateRadiusAttr(0.082)
+        pad.CreateHeightAttr(0.04)
+        pose = Gf.Matrix4d(1).SetTranslate(Gf.Vec3d(x, y, top - 0.02))
+        pad.MakeMatrixXform().Set(pose * carriage_world.GetInverse())
+        pad.CreateVisibilityAttr('invisible')
+        UsdPhysics.CollisionAPI.Apply(pad.GetPrim())
+
+    if car is not None:
+        add_car(stage, car, pads)
+    return carriage.GetPath(), drive
+
+
+def add_car(stage, car: Sdf.Path, pads):
+    """Sonata 를 패드 중앙 위에 한 덩어리 강체로 (원본 그대로 · 참조 경로만 절대경로)."""
+    xf = UsdGeom.Xform.Define(stage, car)
+    xf.GetPrim().GetReferences().AddReference(CAR_USD, '/Sonata')
+    assert stage.GetPrimAtPath(car.AppendChild('Body')), f'{CAR_USD} 의 /Sonata/Body 없음'
+    center = sum(pads, Gf.Vec3d(0)) / len(pads)
+    xf.ClearXformOpOrder()
+    xf.AddTranslateOp().Set(Gf.Vec3d(center[0], center[1] + 0.04, center[2] - 0.24 + 0.008))
+    xf.AddRotateZOp().Set(90.0)
+    for part in Usd.PrimRange(xf.GetPrim()):
+        if part != xf.GetPrim() and part.HasAPI(UsdPhysics.RigidBodyAPI):
+            part.RemoveAPI(UsdPhysics.RigidBodyAPI)
+            part.RemoveAPI(UsdPhysics.MassAPI)
+        if part.IsA(UsdGeom.Mesh) and part.HasAPI(UsdPhysics.CollisionAPI):
+            if UsdPhysics.MeshCollisionAPI(part).GetApproximationAttr().Get() == 'none':
+                UsdPhysics.MeshCollisionAPI.Apply(part).CreateApproximationAttr('convexHull')
+    UsdPhysics.RigidBodyAPI.Apply(xf.GetPrim())
+    UsdPhysics.MassAPI.Apply(xf.GetPrim()).CreateMassAttr(1500.0)
+
+
+def spawn_lift(stage, eid: str, spawn: dict):
+    """통합 장면의 Station 자리에 리프트를 불러온다. Play 전에 부른다.
+
+    상엽 데모 장면(repair_world_12.11.usd)의 /World/car_lift 를 그대로 참조한다 — 조인트 · 패드 · 축 보정이
+    이미 검증된 상태라 다시 만들지 않는다. car: true 면 같은 장면의 /World/LiftSonata 도 같이 (상대 위치 유지).
+    반환 {'joint': ..., 'carriage': ...} → equipment_link.LiftMotion 설정으로 그대로 씀."""
+    station = Sdf.Path(spawn['station'])
+    st = stage.GetPrimAtPath(station)
+    assert st, f'{station} 없음'
+    src = spawn.get('usd', DEMO_USD)
+    root = Sdf.Path(spawn.get('prim', f'/World/Equipment/{eid}'))
+    xf = UsdGeom.Xform.Define(stage, root)
+    lift = UsdGeom.Xform.Define(stage, root.AppendChild('Lift'))
+    lift.GetPrim().GetReferences().AddReference(src, '/World/car_lift')
+    if spawn.get('car'):
+        car = UsdGeom.Xform.Define(stage, root.AppendChild('Car'))
+        car.GetPrim().GetReferences().AddReference(src, '/World/LiftSonata')
+        placeholder = spawn.get('car_placeholder')
+        if placeholder and stage.GetPrimAtPath(placeholder):
+            stage.GetPrimAtPath(placeholder).SetActive(False)
+
+    # 리프트 중심을 Station 중심에, 바닥을 z=0 에 (데모 장면 좌표 → 통합 장면 좌표)
+    bbox = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+    want = UsdGeom.Xformable(st).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()
+    r = bbox.ComputeWorldBound(lift.GetPrim()).ComputeAlignedRange()
+    c = (r.GetMin() + r.GetMax()) / 2
+    xf.AddTranslateOp().Set(Gf.Vec3d(want[0] - c[0], want[1] - c[1], -r.GetMin()[2]))
+
+    for name in PLACEHOLDERS:                    # 임시 상자 끄기 (충돌 · 겹침 방지)
+        p = stage.GetPrimAtPath(station.AppendChild(name))
+        if p:
+            p.SetActive(False)
+
+    base = root.AppendChild('Lift').AppendChild('car_lift')
+    joint = base.AppendChild('LiftPrismaticJoint')
+    assert stage.GetPrimAtPath(joint), f'{src} 의 리프트에 LiftPrismaticJoint 없음 (carlift_test.py 를 한 번 돌려 저장해야 함)'
+    # 데모 장면은 검증 때 '올린 상태(0.45)' 로 저장돼 있다 → 시작은 내린 상태
+    UsdPhysics.DriveAPI(stage.GetPrimAtPath(joint), 'linear').GetTargetPositionAttr().Set(0.0)
+    return {'joint': str(joint), 'carriage': str(base.AppendChild('car_lift_carriage'))}
+
+
+def carriage_height(path: str):
+    """캐리지 높이 (PhysX 강체 위치 · 원본 carlift_test 와 같은 방식). 시뮬 전이면 USD 값."""
+    try:
+        from omni.physx import get_physx_interface
+        pose = get_physx_interface().get_rigidbody_transformation(path)
+        if pose and pose.get('ret_val'):
+            return float(pose['position'][2])
+    except Exception:
+        pass
+    import omni.usd
+    prim = omni.usd.get_context().get_stage().GetPrimAtPath(path)
+    if not prim:
+        return None
+    return float(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()[2])

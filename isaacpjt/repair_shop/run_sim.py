@@ -1,9 +1,7 @@
 """Isaac Sim 진입점 (PC A)
 
-실행 (Isaac 터미널):
-  isaac_ros
-  cd ~/3rd_project_ws/src/repair_project
-  isaac_python isaacpjt/repair_shop/run_sim.py
+실행 (Isaac 터미널 · 환경 정리는 run_isaac.sh 가 함):
+  isaacpjt/repair_shop/run_isaac.sh            # ROS_DOMAIN_ID=138 ... 처럼 앞에 붙이면 단독 테스트
 
 규칙
 - isaac_python(3.11) 전용. ROS 쪽 setup_env.sh 를 source 한 터미널에서 실행하지 말 것
@@ -48,7 +46,7 @@ class RobotArm:
     잡은 공구는 동작이 없는 동안(주행 중)에도 매 프레임 그리퍼를 따라간다.
     """
 
-    HOME_TIMEOUT = 20.0
+    HOME_TIMEOUT = 20.0                   # pick_place_server 의 stop_timeout(25 s) 보다 짧게 유지
 
     def __init__(self, world, rcfg, cfg):
         self.link = ArmLink(rcfg['name'])
@@ -89,7 +87,10 @@ class RobotArm:
                 self._busy()
                 return
             if r != 'done':
-                print(f'[run_sim] {self.rcfg["name"]} 팔 접기 {r} (timeout 또는 fail) → 그대로 진행', flush=True)
+                print(f'[run_sim] {self.rcfg["name"]} 팔 접기 {r} (timeout 또는 fail)', flush=True)
+                if self.pending and self.pending[2] == 'stopped':
+                    # 정지 요청은 '접힌 것까지' 확인돼야 stopped. 못 접었으면 주행하면 안 되므로 따로 알림
+                    self.pending = (self.pending[0], False, 'stop_home_failed')
             self.homing = False
             if self.pending:
                 self.link.reply(*self.pending)
@@ -100,7 +101,15 @@ class RobotArm:
             cmd = self.link.take()
             if cmd:
                 cid, op, arg = cmd
+                if self.link.stop_requested(cid):       # 기다리는 동안 중단됨 → 움직이지 않고 응답
+                    self.link.reply(cid, False, 'stopped')
+                    return
                 self.task = ArmTask(cid, op, arg, self.motion, self.rcfg, self.cfg, self.held)
+            return
+        if self.link.stop_requested(self.task.cid):     # 관제 취소 · 비상정지 → 지금 동작 버리고 접은 뒤 응답
+            self.pending = (self.task.cid, False, 'stopped')
+            self.task = None
+            self._start_home()
             return
         self.task.step()
         if self.task.done:
@@ -114,11 +123,19 @@ class RobotArm:
 def main():
     cfg = load_config()
     world = spawn_world(cfg)                 # 환경 · 로봇 · 품목 (spawn_from_config: false 면 env_usd 만)
+    equip_cfg = {}
+    if cfg.get('equipment'):                 # 리프트 등 장비는 Play 전에 장면에 불러온다 (equipment_link · lift_setup)
+        from equipment_link import spawn_equipment
+        equip_cfg = spawn_equipment(cfg['equipment'])
     if cfg.get('build_graphs', False):
         for robot in cfg['robots']:
             build_robot_graph(robot, cfg)    # 로봇별 ROS2 Bridge OmniGraph (namespace 적용)
     world.reset()
     arms = [RobotArm(world, r, cfg) for r in cfg['robots']]
+    equipment = []
+    if equip_cfg:                            # 리프트 · 지게차 · 차량 명령 수신 (/<장비>/equip_cmd)
+        from equipment_link import EquipmentRunner
+        equipment = [EquipmentRunner(eid, ec) for eid, ec in equip_cfg.items()]
     print(f'[run_sim] 로봇 {[r["name"] for r in cfg["robots"]]} · grasp_mode={cfg.get("grasp_mode", "attach")}')
 
     while simulation_app.is_running():
@@ -126,8 +143,10 @@ def main():
         if world.is_playing():
             for a in arms:
                 a.step()
+            for e in equipment:
+                e.step()
 
-    for a in arms:
+    for a in arms + equipment:
         a.link.close()
     simulation_app.close()
 

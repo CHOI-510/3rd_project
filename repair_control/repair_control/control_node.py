@@ -2,8 +2,9 @@
 
 구성 요소를 조립하고, 외부 인터페이스를 연다.
   서비스  /work/request  /work/done  /work/cancel  /robot/summon  /inventory/adjust  /control/estop
+          /equipment/command (리프트 · 지게차 · 차량 수동 조작)
   토픽    /control/status (SystemStatus)
-  호출    /robotN/move_to  /robotN/pick_place  /vision/detect
+  호출    /robotN/move_to  /robotN/pick_place  /vision/detect  /<장비>/equipment_task
   기록    ~/.ros/repair.db (재고 · 작업 이력 · 알림) — 파라미터 db_path
 
 원칙: 기능 노드끼리는 직접 통신하지 않는다. 모든 흐름은 여기를 거친다.
@@ -17,15 +18,16 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from repair_interfaces.msg import RobotState, TaskState  # noqa: F401
-from repair_interfaces.srv import InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
+from repair_interfaces.srv import EquipmentCommand, InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
 from std_srvs.srv import SetBool
 
 from repair_common import names
-from repair_common.config_loader import load_inventory, load_locations, load_robots
+from repair_common.config_loader import load_equipment, load_inventory, load_locations, load_robots
 
 from .allocator import Allocator
 from .battery_model import BatteryModel
 from .clients import DetectClient, RobotHandle
+from .equipment import EquipmentClient, EquipmentManager
 from repair_database.db import RepairDB, default_path
 from .events import EventLog
 from .inventory import Inventory
@@ -63,8 +65,13 @@ class ControlNode(Node):
 
         self.locs = load_locations()
         robots_cfg = load_robots()
+        # 가동 로봇: PC A 에서 실제로 띄운 로봇만 (pc_a robots:= 와 같은 값) · 비우면 robots.yaml 전부
+        active = [s.strip() for s in str(self.declare_parameter('robots', '').value).split(',') if s.strip()]
+        unknown = [r for r in active if r not in robots_cfg['robots']]
+        if unknown:
+            raise RuntimeError(f'robots.yaml 에 없는 로봇: {unknown}')
         self.robots = {rid: RobotHandle(self, rid, rc, self.locs, self.cb)
-                       for rid, rc in robots_cfg['robots'].items()}
+                       for rid, rc in robots_cfg['robots'].items() if not active or rid in active}
         self.detector = DetectClient(self, self.cb)
         self.tasks = TaskManager(self.locs, start_seq=self.db.next_task_seq())
         self.allocator = Allocator(robots_cfg['battery']['assign_min'])
@@ -74,6 +81,9 @@ class ControlNode(Node):
         for r in self.robots.values():
             self.reservations.try_acquire(r.home, r.id)
         self.mover = make_backend(self.declare_parameter('move_backend', 'reservations').value, self)
+        self.equipment = EquipmentManager(
+            self, load_equipment(), lambda eid: EquipmentClient(self, eid, self.cb),
+            bays={wp: c['lift'] for wp, c in self.locs['workplaces'].items() if c.get('lift')})
         self.monitor = StatusMonitor(self, self.cb)
 
         self.create_service(WorkRequest, names.WORK_REQUEST, self.on_work_request, callback_group=self.cb)
@@ -82,8 +92,10 @@ class ControlNode(Node):
         self.create_service(Summon, names.SUMMON, self.on_summon, callback_group=self.cb)
         self.create_service(InventoryAdjust, names.INVENTORY_ADJUST, self.on_inventory_adjust, callback_group=self.cb)
         self.create_service(SetBool, names.ESTOP, self.on_estop, callback_group=self.cb)
+        self.create_service(EquipmentCommand, names.EQUIPMENT_COMMAND, self.on_equipment, callback_group=self.cb)
 
-        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대 · 이동 {self.mover.name} · DB {self.db.path}')
+        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대({",".join(self.robots)}) · 장비 {len(self.equipment.items)}대 · '
+                         f'이동 {self.mover.name} · DB {self.db.path}')
 
     # ── 작업 지시
     @safe
@@ -91,7 +103,8 @@ class ControlNode(Node):
         items = [r.item for r in req.items for _ in range(max(1, r.count))]
         workplace = req.workplace or self.tasks.default_workplace
         with self.lock:
-            err = self._validate(items, workplace)
+            off = [r for r in req.robot_ids if r and r not in self.robots]
+            err = f'가동 중이 아닌 로봇 지정: {off}' if off else self._validate(items, workplace)
             robots = None if err else self.allocator.pick(self.robots, len(items), req.robot_ids)
             if not err and robots is None:
                 err = '배정 가능한 로봇 없음 (대기 중 · 배터리 기준 확인)'
@@ -120,9 +133,14 @@ class ControlNode(Node):
                 return f'요청할 수 없는 품목: {i}'
         if workplace not in self.locs['workplaces']:
             return f'없는 작업장: {workplace}'
+        busy = self.tasks.active_in(workplace)
+        if busy:      # 같은 구역 두 건이면 대기 칸 · 트레이를 서로 기다리며 멈춘다 (PR #17 리뷰)
+            return f'{workplace} 에 진행 중 작업 {busy} · 정비구역당 1건 (끝난 뒤 요청)'
         lack = self.inventory.lacking(items)
         if lack:
             return f'재고 부족: {lack}'
+        if (self.locs.get('scenario') or {}).get('require_vehicle') and not self.equipment.bay_vehicle(workplace):
+            return f'{workplace} 에 차량 없음 · 먼저 입고'
         return None
 
     @safe
@@ -133,7 +151,7 @@ class ControlNode(Node):
             return res
         task.done_event.set()
         if task.state == TaskState.ASSISTING:
-            res.message = f'{task.id} 정비 완료 → 회수 로봇 배정'
+            res.message = f'{task.id} 정비 완료 → 회수 시작'
         else:
             res.message = f'{task.id} 정비 완료 접수 (운반이 끝나면 바로 회수 시작)'
         res.accepted = True
@@ -162,9 +180,15 @@ class ControlNode(Node):
             res.accepted, res.message = False, '로봇 또는 장소 이름 확인'
             return res
         with self.lock:
+            if not r.online():
+                res.accepted, res.message = False, f'{r.id} 주행 · 팔 서버 없음 (PC A 에서 안 띄움)'
+                return res
             if not (r.available() or (r.task_id == '' and r.state == RobotState.FAILED)):
                 res.accepted, res.message = False, f'{r.id} 작업 중 · 소환 불가'
                 return res
+            if not r.arm_safe:
+                self.events.warn('팔 상태 확인 필요였던 로봇을 작업자가 소환 → 확인한 것으로 처리', robot_id=r.id)
+                r.arm_safe = True        # 작업자가 장면을 보고 소환 = 팔이 접혀 있음을 확인한 것
             r.state = RobotState.MOVING
         SummonRunner(self, r, req.location).start()
         res.accepted, res.message = True, f'{r.id} → {req.location}'
@@ -189,9 +213,19 @@ class ControlNode(Node):
         self.estop = bool(req.data)
         for r in self.robots.values():
             r.set_estop(self.estop)
+        if self.estop:
+            self.equipment.estop()
         res.success = True
         res.message = '비상정지' if self.estop else '비상정지 해제'
         self.events.warn(res.message)
+        return res
+
+    # ── 장비 (리프트 · 지게차 · 차량)
+    @safe
+    def on_equipment(self, req, res):
+        res.accepted, res.message = self.equipment.command(req.equipment_id, req.operation, req.target)
+        if not res.accepted:
+            self.events.warn(f'장비 명령 거절: {res.message}')
         return res
 
 

@@ -20,7 +20,7 @@ cd src/repair_project
 ./test.sh --smoke
 ```
 
-한 PC 실행 시 `source ~/3rd_project_ws/src/repair_project/setup_env.sh b local`로 빌드와 환경 설정을 함께 할 수 있다. smoke는 `fake_all`을 GUI 없이 띄우고 자동 CLI로 작업 요청 → `ASSISTING` → 정비 완료 → `SUCCESS`를 확인한다. `/tmp/repair_smoke_launch.log`에서 launch 로그를 확인한다. smoke는 기본 fake DB를 초기화한다. 기존 fake launch를 종료하고 기록을 보존하려면 별도 디렉터리를 사용한다.
+한 PC 실행 시 `source ~/3rd_project_ws/src/repair_project/setup_env.sh b local`로 빌드와 환경 설정을 함께 할 수 있다. smoke는 `fake_all`을 GUI 없이 띄우고 자동 CLI로 작업 요청(부품A + 드라이버 · 2대) → 놓고 작업장 옆 대기 → `ASSISTING` → 정비 완료 → 같은 로봇이 회수 → `SUCCESS`를 확인한다. `/tmp/repair_smoke_launch.log`에서 launch 로그를 확인한다. smoke는 기본 fake DB를 초기화한다. 기존 fake launch를 종료하고 기록을 보존하려면 별도 디렉터리를 사용한다.
 
 ```bash
 smoke_dir=$(mktemp -d)
@@ -40,6 +40,7 @@ ros2 run repair_control db_report --db /tmp/repair_fake.db
 - [ ] 변경한 YAML이 유효하고 세 PC의 인터페이스와 commit ID가 일치한다.
 - [ ] fake smoke 완료 후 실제 기능을 하나씩 교체한다. 주행은 Nav2의 도착·실패·취소, 비전은 base frame 좌표, 팔은 실제 집기·놓기 동작을 확인한다.
 - [ ] PC B에서 GUI와 작업자 웹이 동일한 관제 상태를 보여 주고 원하는 작업장 요청·완료가 반영된다.
-- [ ] 장비는 별도 launch에서 명령·피드백·결과·취소·중복 거부를 확인한다. 첫 통합의 기본 실행에서는 장비 서버가 올라오지 않는다.
+- [ ] 장비: `fake_all.launch.py equipment:=true` 에서 GUI · 웹 버튼으로 리프트 올리기 · 내리기 · 정지, 차량 입고 → 출고, 지게차 부르기 → 꺼내기 → 내려놓기 → 복귀. 규칙 거절(올라간 리프트로 입고 · 작업 중 출고 등)이 메시지로 뜨는지. `cli status` 의 [장비] · `db_report` 의 [장비].
+- [ ] 장비 Isaac: `real:=lift_1,lift_2` 로 Isaac 리프트가 실제로 오르내리는지 (상엽).
 
 [PC별 통합 절차](MERGE.md) · [장비 검증 명령](EQUIPMENT.md)

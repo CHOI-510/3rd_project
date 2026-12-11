@@ -1,7 +1,12 @@
 # 외부 레포 목록 · source setup_env.sh 가 <ws>/src/ 에 repair_project 와 나란히 받는다 (vcstool 필요: sudo apt install python3-vcstool)
-# Open-RMF 를 붙일 때 아래 주석을 풀면 된다.
+# 쓰기로 하면 주석을 푼다 (docs/ROADMAP.md 「외부 레포 연결 방식」)
 repositories: {}
-#  repair_rmf:
+#  mobile_manipulator_set:            # MoveIt 2 설정 · URDF (Ridgeback + UR10e + 2F-140 + D455) · MuJoCo 재생 · RL 훅
 #    type: git
-#    url: https://github.com/<org>/repair_rmf.git
+#    url: https://github.com/CHOI-510/mobile_manipulator_set.git
 #    version: main
+#  repair_rmf:                        # (만들 예정) 정비소 nav graph + fleet adapter · /robotN/move_to 호출
+#    type: git
+#    url: https://github.com/CHOI-510/repair_rmf.git
+#    version: main
+# OpenRMF_Jazzy_Demo 는 워크스페이스 밖에서 따로 실행 (자체 setup · CycloneDDS 142) — ROADMAP 「Open-RMF」 참고

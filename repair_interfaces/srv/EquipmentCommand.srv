@@ -1,0 +1,7 @@
+# GUI · CLI → 관제 · 장비 수동 조작. operation 은 equipment.yaml 의 ops 또는 stop(취소)
+string equipment_id
+string operation
+string target       # ops 에 target 목록이 없으면 비움
+---
+bool accepted
+string message

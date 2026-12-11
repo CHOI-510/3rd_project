@@ -5,6 +5,7 @@
   tasks       작업 이력 — 요청 · 정비 시작 · 종료 시각, 결과
   task_steps  단계별 소요시간 · 성공 여부 (어디서 실패했는지)
   events      알림 로그 (재시도 · 대기 · 비상정지 · 실패 …)
+  equipment_log 장비 명령 이력 (리프트 · 지게차 · 차량 · 결과 · 소요시간)
 
 관제는 멀티스레드라 연결 하나를 락으로 감싸서 쓴다 (check_same_thread=False, WAL).
 발표용 숫자: ros2 run repair_database db_report
@@ -26,6 +27,9 @@ CREATE TABLE IF NOT EXISTS task_steps (
     started_at REAL, ended_at REAL);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, level TEXT, robot_id TEXT, task_id TEXT, message TEXT);
+CREATE TABLE IF NOT EXISTS equipment_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, equipment_id TEXT, operation TEXT, target TEXT,
+    result TEXT, message TEXT, started_at REAL, ended_at REAL);
 """
 
 
@@ -122,6 +126,18 @@ class RepairDB:
             'success_rate': (r['success'] or 0) / done if done else 0.0,
             'avg_total_sec': r['avg_total'] or 0.0, 'avg_deliver_sec': r['avg_deliver'] or 0.0,
         }
+
+    # ── 장비
+    def equipment_done(self, equipment_id, operation, target, result, message, started_at, ended_at):
+        """result: SUCCESS | FAILED | STOPPED"""
+        self._exec('INSERT INTO equipment_log (equipment_id, operation, target, result, message, started_at, ended_at) '
+                   'VALUES (?,?,?,?,?,?,?)', (equipment_id, operation, target, result, message, started_at, ended_at))
+
+    def equipment_stats(self):
+        """장비 · 명령별 횟수 · 성공 · 평균 소요 (성공만)."""
+        return self._all("""SELECT equipment_id, operation, COUNT(*) AS n, SUM(result='SUCCESS') AS success,
+                                   AVG(CASE WHEN result='SUCCESS' THEN ended_at - started_at END) AS avg_sec
+                            FROM equipment_log GROUP BY equipment_id, operation ORDER BY equipment_id, operation""")
 
     def failed_steps(self):
         return self._all("""SELECT step, COUNT(*) AS n FROM task_steps WHERE ok=0
