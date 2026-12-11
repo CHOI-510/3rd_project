@@ -14,9 +14,12 @@
 cd ~/3rd_project_ws/src/repair_project
 git switch main
 git pull --ff-only
-git rev-parse --short HEAD
-source setup_env.sh a  # PC A는 a, PC B는 b, PC C는 c
+git rev-parse --short HEAD                     # 세 PC가 같은 값인지 서로 확인
+cd ~/3rd_project_ws && rm -rf build install log  # 예전 인터페이스 빌드가 남지 않게 클린 빌드
+source src/repair_project/setup_env.sh a       # PC A는 a, PC B는 b, PC C는 c
 ```
+
+인터페이스(`repair_interfaces`)가 바뀐 뒤에는 세 PC 모두 클린 빌드한다. 한 PC라도 이전 정의로 빌드되어 있으면 메시지가 맞지 않아 통신이 안 된다.
 
 팀이 합의한 feature 빌드를 시험할 때는 같은 브랜치·커밋을 사용한다. 유선 IP가 `fastdds_whitelist.xml`의 10.10.0.1~5에 있는지 확인하고 `ROS_DOMAIN_ID=136`, `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` 설정으로 상대 PC의 토픽이 보이는지 확인한다. 단일 PC 시험은 `local` 인자를 사용한다.
 
@@ -40,6 +43,8 @@ ros2 run repair_database db_report
 ```
 
 통합 시험 기록을 운영 DB에서 분리해야 하면 PC B launch에 `db_path:=/tmp/repair_integration.db`를 지정하고 리포트에도 같은 경로를 전달한다. 문제가 난 기능의 launch를 종료한 뒤 `fake_nav:=true`, `fake_manip:=true` 또는 PC C의 `use_fake:=true`로 교체한다. 수정은 feature 브랜치와 리뷰 PR을 사용한다.
+
+막힌 지점 · 원인 · 해결은 이슈로 남긴다 (라벨 `fix`). 발표의 트러블슈팅 자료가 된다.
 
 ## 2차 장비 후보
 
