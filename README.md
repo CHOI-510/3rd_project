@@ -39,8 +39,9 @@ sudo apt install python3-colcon-common-extensions python3-pyqt5 python3-pytest p
 source repair_project/setup_env.sh b local                              # 빌드는 ~/3rd_project_ws 에서 됨
 ros2 launch repair_bringup fake_all.launch.py
 ```
-GUI 에서 부품A + 드라이버 체크 → 작업 요청 → 로봇 2대가 가져와 **정비구역 트레이에 두고 바로 복귀** →
-작업이 "정비 중"이 되면 정비 완료 → 그때 비어 있는 로봇이 트레이에서 폐부품 · 드라이버를 회수 · 반납 → 복귀.
+GUI 에서 부품A + 드라이버 체크 → 작업 요청 → 로봇 2대가 가져와 정비구역 트레이에 놓고 **작업장 옆 대기 칸에서 대기** →
+작업이 "정비 중"이 되면 정비 완료 → **같은 로봇**이 트레이에서 폐부품 · 드라이버를 회수 · 반납 → 복귀.
+(0.5차 축소판 "두고 바로 복귀 → 회수 때 재배정" 은 `locations.yaml` 의 `scenario.after_deliver: return`)
 
 실패 테스트: `ros2 param set /robot1/fake_pick_place_server fail_rate 0.5`
 

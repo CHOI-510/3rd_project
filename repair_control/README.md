@@ -21,13 +21,13 @@ ros2 run repair_control cli done T001  # 실제 반환된 작업 ID 사용
 
 0.5차 영상에서 나온 것 포함.
 
-- [ ] **작업장 옆 대기 모드** (원래 설계): 놓은 뒤 작업장 대기 칸으로 가서 WAITING · 로봇 유지 → 정비 완료 시 재배정 없이 같은 로봇이 회수. 0.5차는 축소판으로 "트레이에 두고 복귀 → 정비 완료 때 재배정" 이었다 (`scenario_fsm.py`)
+- [x] **작업장 옆 대기 모드** (원래 설계 · 12/12 반영): 놓은 뒤 작업장 대기 칸(`workplaces.*.park`)으로 가서 WAITING · 로봇 유지 → 정비 완료 시 재배정 없이 같은 로봇이 회수. `locations.yaml` 의 `scenario.after_deliver: stay` (0.5차 축소판은 `return`). 운반 실패 · 취소 시 대기 칸 로봇도 충전소로
+- [x] 로봇별 AMCL 초기 위치 = 그 로봇 충전소 (`robot.launch.py` 가 nav2_params 사본을 만듦) · `pc_a.launch.py robots:=robot1,robot2`
 - [ ] 관제 재시작 시 미완료 작업 정리 (T001 이 접수만 남고 통계에서 빠짐)
 - [ ] PICK 재시도 간격 · 재인식 (지금 재시도 1/2 · 2/2 가 1 초 안에 끝남)
 - [ ] 하트비트 없는 로봇 OFFLINE 표시 (장면에 없는 로봇도 "충전 대기" 로 보임)
 - [ ] 배터리 모델 · `robots.yaml` 1차 값 (3 분에 100 → 51 %)
 - [ ] 재고 최소치 알림 (driver 0 / min 1 인데 알림 없음)
-- [ ] 1차 launch: robot1 · 2 Nav2 · 3 · 4 는 spawn 만
 - [ ] 완료 기준: `./test.sh --smoke` + 통합 장면 2대 동시 시나리오 · GUI 와 웹 상태 일치
 
 실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)

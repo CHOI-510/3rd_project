@@ -21,9 +21,9 @@
 | 누구 | 범위 | 할 일 | 완료 기준 |
 |---|---|---|---|
 | **지환** · 팔 · 비전 | `repair_manipulator` · `repair_vision` · Isaac 팔 (`arm_link.py` · `arm_motion.py` · `sim_config.yaml` 의 `grasp_mode` · `arm` · `items` · `place_targets`) | ① 손목 D455 → `/robotN/wrist_cam/{rgb,depth,camera_info}` 발행 (복제 로봇도 robotN 으로) ② `detect_server.py` 진짜 구현 (YOLO 등 → `robotN/base_link` PoseStamped · 미검출 실패 반환) ③ `grasp_mode: physics` + 실제 물체 위치에서 집기 · 놓을 곳 prim 기준 놓기 ④ Detect 좌표를 팔까지 넘기는 방법 확정 (`arm_cmd` 형식이 바뀌면 [INTERFACES](INTERFACES.md) 수정 · 은정 리뷰) ⑤ Isaac 재시작 시 `arm_cmd` id 대응 · `_HOME` 을 라이다 위로 | 집 PC robot1 한 대: 진짜 주행 + 진짜 팔 + 진짜 비전 + 관제로 `driver` 한 사이클 SUCCESS → 이어서 `part_A` (폐부품 회수 포함) SUCCESS |
-| **우현** · 주행 | `repair_navigation` · Nav2 params · `locations.yaml` 좌표 | ① robot1~4 namespace Nav2 (복제 로봇 초기 위치 = `charge_B~D`) ② robot1 · robot2 동시 주행 · 서로 회피 ③ `stock` · `waste` · `*_wait` 실제 좌표 (지금 임시값) + 작업장마다 **대기 칸 2개** (`lift_1_wait_1` · `_2` 등 · 이름은 은정과 맞춤) ④ 라이다 자기 팔 필터 → collision_monitor 재활성 ⑤ 작업장 출발 버벅임 · tool_rack 정차 거리 | `fake_manip:=true` 로 robot1 · robot2 가 stock / tool_rack → lift_1_tray → 충전소를 **동시에** MoveTo 성공 · `./test.sh` 통과 |
+| **우현** · 주행 | `repair_navigation` · Nav2 params · `locations.yaml` 좌표 | ① robot1 · robot2 namespace Nav2 (`pc_a.launch.py robots:=robot1,robot2` · AMCL 초기 위치는 launch 가 충전소로 넣어 줌 → 복제 로봇에서 측위 확인) ② robot1 · robot2 동시 주행 · 서로 회피 ③ `stock` · `waste` · `*_wait` 실제 좌표 (지금 임시값) + 작업장 **대기 칸 2개** `lift_1_park_1` · `_2` (지금 임시 좌표) ④ 라이다 자기 팔 필터 → collision_monitor 재활성 ⑤ 작업장 출발 버벅임 · tool_rack 정차 거리 | `fake_manip:=true` 로 robot1 · robot2 가 stock / tool_rack → lift_1_tray → 충전소를 **동시에** MoveTo 성공 · `./test.sh` 통과 |
 | **상엽** · 환경 · 에셋 | `isaacpjt` 장면 · 스폰 · 에셋 · `repair_equipment` | ① 4대 복제 spawn 확인 (로봇별 토픽 분리 · `/clock` 하나 · GPU 부하) ② 장면에 실제 물체 배치: 부품A (stock) · 드라이버 (ToolTable) · 폐부품 (트레이) ③ 놓을 곳 prim: lift_1 트레이 · 공구정리대 · 폐기물 저장소 → 경로를 `sim_config.yaml` 에 ④ 드라이버 에셋 (지금 스패너로 대신) · 지환님과 2F-140 파지 확인 ⑤ 장비는 2차 후보 · standalone 유지 | 장면을 열면 4대 + 물체 + 놓을 곳 prim 이 있고, 지환님이 그 prim 으로 집기 · 놓기 성공 |
-| **은정** · 관제 | `repair_control` · `gui` · `web` · `bringup` · `common` | ⓪ **작업장 옆 대기 모드**: 놓은 뒤 대기 칸 WAITING · 로봇 유지 → 정비 완료 시 같은 로봇이 회수 (지금 FSM 은 복귀 후 재배정) ① 관제 재시작 시 미완료 작업 정리 (0.5차 T001 고아) ② PICK 재시도 간격 · 재인식 (지금 1 초 안에 2회 끝남) ③ 하트비트 없는 로봇 OFFLINE 표시 ④ 배터리 모델 · `robots.yaml` 1차 값 ⑤ 재고 최소치 알림 ⑥ 1차 launch (robot1 · 2 Nav2 · 3 · 4 는 spawn 만) | `./test.sh --smoke` + 통합 장면에서 2대 동시 시나리오 · GUI 와 웹 상태 일치 |
+| **은정** · 관제 | `repair_control` · `gui` · `web` · `bringup` · `common` | ~~⓪ 작업장 옆 대기 모드 · 로봇별 AMCL 초기 위치 · `pc_a robots:=`~~ (12/12 완료) ① 관제 재시작 시 미완료 작업 정리 (0.5차 T001 고아) ② PICK 재시도 간격 · 재인식 (지금 1 초 안에 2회 끝남) ③ 하트비트 없는 로봇 OFFLINE 표시 ④ 배터리 모델 · `robots.yaml` 1차 값 ⑤ 재고 최소치 알림 | `./test.sh --smoke` + 통합 장면에서 2대 동시 시나리오 · GUI 와 웹 상태 일치 |
 
 ### 통합 장면 USD 규칙
 
@@ -49,6 +49,7 @@ ros2 launch repair_bringup pc_b.launch.py
 ros2 run repair_control cli request driver --robots robot1             # 또는 GUI: 드라이버만 체크 · robot1 지정
 ```
 
+- 대기 칸(`lift_1_park_*`) 좌표가 아직 임시라 벽 · 물체와 겹칠 수 있다. 우현님 좌표가 들어오기 전엔 `locations.yaml` 의 `scenario.after_deliver: return` 으로 바꿔서 테스트 (커밋 X).
 - 로봇을 지정하지 않으면 관제가 robot2 까지 배정한다 → robot2 서버가 없으면 그 단계는 실패. 단독 테스트는 **robot1 지정**.
 - Isaac 재시작 = 2 ~ 4 도 재시작 (시뮬 시간 · `arm_cmd` 번호 초기화). `arm_cmd` 수동 발행은 `901 pick driver` 처럼 큰 번호.
 

@@ -65,3 +65,13 @@ def test_names_match_config():
     from repair_common import names
     for item in (names.PART_A, names.DRIVER, names.WASTE):
         assert item in LOCS['items']
+
+
+def test_workplace_parks_exist_and_unique():
+    seen = set()
+    for wp, d in LOCS['workplaces'].items():
+        for p in d.get('park', []):
+            assert p in PLACES, f'{wp}: park {p} 없음'
+            assert p not in seen, f'{p} 가 두 작업장에 있음'
+            seen.add(p)
+    assert (LOCS.get('scenario') or {}).get('after_deliver', 'return') in ('stay', 'return')

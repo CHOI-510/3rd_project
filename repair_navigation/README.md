@@ -23,10 +23,10 @@ launch에 `scan_refine:=true`를 주면 선택형 LiDAR 지도 정합을 사용�
 
 ## 1차 목표 (12/14) · 우현
 
-- [ ] robot1~4 namespace Nav2 · AMCL 초기 위치 = `charge_A~D` (복제 로봇은 `clone_spawn.py` 로 장면에 생김)
+- [ ] robot1 · robot2 namespace Nav2 · `pc_a.launch.py robots:=robot1,robot2`. AMCL 초기 위치는 `robot.launch.py` 가 로봇마다 충전소(`charge_A~D`)로 넣어 준다 (예전엔 nav2_params 하나라 전부 charge_A) → 복제 로봇 측위 확인
 - [ ] robot1 · robot2 **동시 주행** · 서로 회피 (장소 겹침은 관제 `reservations` 가 막고, 통로 회피는 Nav2)
 - [ ] `locations.yaml` 의 `stock` · `waste` · `*_wait` 실제 좌표 (지금 임시값) → `./test.sh`
-- [ ] 작업장마다 로봇 2대가 기다릴 **대기 칸 2개** (트레이 옆 · 통로 안 막게 · 이름은 은정과 맞춤)
+- [ ] 작업장 **대기 칸** `lift_1_park_1` · `lift_1_park_2` 실제 좌표 (지금 임시값 · 트레이 옆 · 통로 안 막게 · 회수하러 트레이로 갈 때 다른 로봇과 안 엉키게)
 - [ ] 라이다 자기 팔 필터 → collision_monitor 재활성 (0.5차 임시로 끔)
 - [ ] 작업장 출발 버벅임 · tool_rack 정차 거리
 - [ ] 완료 기준: `fake_manip:=true` 로 robot1 · robot2 가 stock / tool_rack → lift_1_tray → 충전소 동시 MoveTo 성공
