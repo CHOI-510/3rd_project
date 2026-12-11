@@ -20,15 +20,17 @@ PC A의 `isaacpjt/repair_shop/assets/`에 팀 공유 파일
 `environment_setting_robot1_nav_05.usd`를 둔다. Isaac 실행기에서 저장된
 RTX LiDAR 그래프를 열며 ROS2의 EKF, AMCL, MoveTo 미세정렬은 실제 주행
 launch에서 함께 올라온다. 두 PC A 터미널에서 동일한 ROS 도메인을 사용한다.
-개인 주행 확인은 138, 팀 통합 기본값은 136이다.
+개인 주행 확인은 138, 팀 통합 기본값은 136이다. PC A의 ROS 환경에는
+`ros-jazzy-nav2-bringup`과 `ros-jazzy-robot-localization`이 필요하다.
 
 ```bash
 # PC A · Isaac 터미널 (우현 PC · 통합 장면)
 isaac_ros && cd ~/3rd_project_ws/src/repair_project && isaac_python isaacpjt/repair_shop/run_sim.py
 # PC A · ROS 터미널 (안 되는 쪽은 fake_nav:=true / fake_manip:=true)
 ros2 launch repair_bringup robot.launch.py ns:=robot1 fake_nav:=false fake_manip:=false
-# PC B
+# PC C · 비전 fake
 ros2 launch repair_bringup pc_c.launch.py use_fake:=true
+# PC B · 관제와 GUI
 ros2 launch repair_bringup pc_b.launch.py
 ```
 
@@ -37,7 +39,7 @@ ros2 launch repair_bringup pc_b.launch.py
 
 단계 확인: `move_to`(tool_rack) → `arm_cmd "1 pick driver"` → `move_to`(lift_1_tray) → `arm_cmd "2 place tray"` → GUI 한 사이클.
 
-오늘만 로컬로 `robots.yaml` 에서 robot2~4 를 주석 처리하고 `drain_moving` 을 낮춘다 (회수 단계 재배정 때 배터리 기준 미달 방지). 커밋하지 않는다.
+0.5차 당일에는 PC B에서 관제가 읽는 로컬 `robots.yaml`에 robot1만 남기고 `drain_moving`을 낮춘다. 회수 단계 재배정 때 배터리 기준 미달을 방지한다. 이 로컬 변경은 커밋하지 않는다.
 
 ## 전날까지
 
