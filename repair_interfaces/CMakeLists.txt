@@ -23,6 +23,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/Detect.srv"
   "action/MoveTo.action"
   "action/PickPlace.action"
+  "action/EquipmentTask.action"
   DEPENDENCIES builtin_interfaces geometry_msgs action_msgs
 )
 

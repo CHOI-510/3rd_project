@@ -10,7 +10,8 @@ import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
-for p in (os.path.join(REPO, 'repair_control'), os.path.join(REPO, 'repair_common')):
+for package in ('repair_control', 'repair_common', 'repair_database'):
+    p = os.path.join(REPO, package)
     if p not in sys.path:
         sys.path.insert(0, p)
 os.environ.setdefault('REPAIR_CONFIG_DIR', os.path.join(REPO, 'repair_common', 'config'))

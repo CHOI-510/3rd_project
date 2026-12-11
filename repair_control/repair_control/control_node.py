@@ -26,7 +26,7 @@ from repair_common.config_loader import load_inventory, load_locations, load_rob
 from .allocator import Allocator
 from .battery_model import BatteryModel
 from .clients import DetectClient, RobotHandle
-from .db import RepairDB, default_path
+from repair_database.db import RepairDB, default_path
 from .events import EventLog
 from .inventory import Inventory
 from .move_backend import make_backend

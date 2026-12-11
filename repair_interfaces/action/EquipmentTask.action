@@ -1,0 +1,8 @@
+# One operation on one equipment namespace. target is a configured route/item/height preset ID.
+string operation
+string target
+---
+bool success
+string message
+---
+string phase

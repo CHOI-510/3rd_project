@@ -12,6 +12,7 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>repair_interfaces</exec_depend>
   <exec_depend>repair_common</exec_depend>
+  <exec_depend>repair_database</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

@@ -1,51 +1,46 @@
 # 통합 절차 (12/14 1차 · 12/15 2차)
 
-하나씩 붙이고, 막히면 그 부분만 fake 로 되돌린다. 한 번에 다 켜지 않는다.
+1차 통합의 이동은 기본 `reservations`를 사용한다. 장비 3종은 기본 비활성이다. 외부 `repair_rmf`는 후속 작업이다.
 
-## 0. 전날 밤까지
+## 전날까지
 
-- [ ] 각자 브랜치를 PR 로 main 에 머지 (`./test.sh` 통과)
-- [ ] `locations.yaml` 실제 좌표 반영 (상엽 · 우현)
-- [ ] 각자 PC 에서 `fake_all.launch.py` 로 한 사이클 확인
+- [ ] 은정이 인터페이스 버전을 확인하고 팀 변경을 리뷰 후 PR로 머지한다.
+- [ ] 상엽·우현이 시뮬레이터와 `locations.yaml` 좌표를 대조한다. 지환은 팔 preset·비전 모델과 TF를 확인한다.
+- [ ] 각자 `./test.sh`, 빌드, `./test.sh --smoke`를 진행한다. real 기능이 준비되지 않은 단계는 해당 fake로 통합한다. [테스트](TESTING.md)
 
-## 1. 모든 PC 같은 상태 맞추기
+## 모든 PC에서 동일 환경 맞추기
 
 ```bash
 cd ~/3rd_project_ws/src/repair_project
-git checkout main && git pull
-git rev-parse --short HEAD          # 세 PC 같은 값인지 서로 확인
-cd ~/3rd_project_ws && rm -rf build install log
-source src/repair_project/setup_env.sh a   # PC 에 맞게 a | b | c
+git switch main
+git pull --ff-only
+git rev-parse --short HEAD
+source setup_env.sh a  # PC A는 a, PC B는 b, PC C는 c
 ```
 
-- [ ] 유선 IP 가 `fastdds_whitelist.xml` 목록(10.10.0.1~5)에 있는지 `ip -4 addr` 로 확인
-- [ ] `echo $ROS_DOMAIN_ID $RMW_IMPLEMENTATION` → `136 rmw_fastrtps_cpp`
-- [ ] PC B 에서 `ros2 topic list` 에 다른 PC 토픽이 보이는지
+팀이 합의한 feature 빌드를 시험할 때는 같은 브랜치·커밋을 사용한다. 유선 IP가 `fastdds_whitelist.xml`의 10.10.0.1~5에 있는지 확인하고 `ROS_DOMAIN_ID=136`, `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` 설정으로 상대 PC의 토픽이 보이는지 확인한다. 단일 PC 시험은 `local` 인자를 사용한다.
 
-## 2. 단계별로 붙이기
+## 의존 기능부터 교체
 
-| 단계 | 켜는 것 | 확인 방법 |
+| 단계 | 실행 | 통과 조건 |
 |---|---|---|
-| ① Isaac | PC A: run_sim.py | `ros2 topic list \| grep robot1` → scan · odom · joint_states · wrist_cam |
-| ② 주행 단독 | PC A: `pc_a.launch.py fake_manip:=true` | 아래 send_goal 로 robot1 이동 |
-| ③ 비전 단독 | PC C: `pc_c.launch.py` | 아래 service call 로 좌표가 base_link 기준인지 |
-| ④ 팔 단독 | PC A: `pc_a.launch.py fake_nav:=true` | 아래 send_goal 로 PLACE preset 동작 |
-| ⑤ 관제 + 일부 fake | PC B: `pc_b.launch.py` | `ros2 run repair_control cli smoke` |
-| ⑥ 전체 | 모두 진짜 | GUI 로 작업 요청 → 한 사이클 |
+| Isaac · PC A · 상엽 | 별도 Isaac 터미널에서 [run_sim.py](../isaacpjt/repair_shop/README.md) | 로봇별 센서·관절 토픽과 스폰 확인. 현재 그래프·스폰 TODO |
+| 주행 · PC A · 우현 | `ros2 launch repair_bringup pc_a.launch.py fake_manip:=true` | 별도 Nav2에서 MoveTo 성공·실패·취소, `amcl_pose` 확인 |
+| 비전 · PC C · 지환 | `ros2 launch repair_bringup pc_c.launch.py` | Detect 성공 시 base frame 좌표 확인. 현재 real은 실패 반환 |
+| 팔 · PC A · 지환 | `ros2 launch repair_bringup pc_a.launch.py fake_nav:=true` | 지정 preset에 실제로 배치. 현재 real은 실패 반환 |
+| 관제 · PC B · 은정 | `ros2 launch repair_bringup pc_b.launch.py web:=true` | GUI·웹에서 작업 상태 일치, smoke 성공, SQLite 이력 조회 |
 
 ```bash
-# ② 주행 단독
-ros2 action send_goal /robot1/move_to repair_interfaces/action/MoveTo "{x: 0.0, y: 3.0, yaw: 1.57}"
-# ③ 비전 단독
-ros2 service call /vision/detect repair_interfaces/srv/Detect "{robot_id: robot1, item: part_A}"
-# ④ 팔 단독 (mode 1 = PLACE)
-ros2 action send_goal /robot1/pick_place repair_interfaces/action/PickPlace "{mode: 1, item: part_A, preset: tray}"
-# ⑤ 관제 상태 보기
+ros2 action send_goal /robot1/move_to repair_interfaces/action/MoveTo '{x: 0.0, y: 3.0, yaw: 1.57}'
+ros2 service call /vision/detect repair_interfaces/srv/Detect '{robot_id: robot1, item: part_A}'
+ros2 action send_goal /robot1/pick_place repair_interfaces/action/PickPlace '{mode: 1, item: part_A, preset: tray}'
 ros2 run repair_control cli status
+ros2 run repair_control cli smoke
+ros2 run repair_database db_report
 ```
 
-## 3. 문제가 생기면
+통합 시험 기록을 운영 DB에서 분리해야 하면 PC B launch에 `db_path:=/tmp/repair_integration.db`를 지정하고 리포트에도 같은 경로를 전달한다. 문제가 난 기능의 launch를 종료한 뒤 `fake_nav:=true`, `fake_manip:=true` 또는 PC C의 `use_fake:=true`로 교체한다. 수정은 feature 브랜치와 리뷰 PR을 사용한다.
 
-- 그 단계만 fake 로 되돌린다: `fake_nav:=true` · `fake_manip:=true` · `pc_c.launch.py use_fake:=true`
-- 고친 코드는 **브랜치 → PR** 로. 통합 날에도 main 직접 push 금지.
-- 막힌 지점 · 원인 · 해결을 이슈로 남긴다 (발표 트러블슈팅 자료가 됨).
+## 2차 장비 후보
+
+PC A에서 [장비 fake](EQUIPMENT.md)를 독립 실행한다. 실제 환경 스폰·구동·정지·상태 검증과 관제 연결이 준비되면 팀 리뷰에서 통합 여부를 정한다.

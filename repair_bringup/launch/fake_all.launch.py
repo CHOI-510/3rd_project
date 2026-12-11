@@ -1,6 +1,6 @@
 """노트북 한 대로 전체 흐름 확인 (Isaac · Nav2 · YOLO 없이)
 
-  ros2 launch repair_bringup fake_all.launch.py [gui:=false] [web:=true] [web_port:=8080] [reset_db:=false]
+  ros2 launch repair_bringup fake_all.launch.py [gui:=false] [web:=true] [web_port:=8080] [reset_db:=false] [db_path:=/tmp/repair_fake.db]
 
 fake 기록은 /tmp/repair_fake.db 에 따로 쌓이고, 실행할 때마다 새로 시작한다 (reset_db:=false 면 이어서).
 
@@ -21,9 +21,10 @@ FAKE_DB = '/tmp/repair_fake.db'
 
 def _reset_db(context):
     if LaunchConfiguration('reset_db').perform(context).lower() == 'true':
+        db_path = LaunchConfiguration('db_path').perform(context)
         for suffix in ('', '-wal', '-shm'):
             try:
-                os.remove(FAKE_DB + suffix)
+                os.remove(db_path + suffix)
             except FileNotFoundError:
                 pass
     return []
@@ -41,10 +42,11 @@ def generate_launch_description():
         DeclareLaunchArgument('web', default_value='false'),
         DeclareLaunchArgument('web_port', default_value='8080'),
         DeclareLaunchArgument('reset_db', default_value='true'),
+        DeclareLaunchArgument('db_path', default_value=FAKE_DB),
         OpaqueFunction(function=_reset_db),
         inc('pc_a.launch.py', use_fake='true'),
         inc('pc_c.launch.py', use_fake='true'),
         inc('pc_b.launch.py', gui=LaunchConfiguration('gui'), web=LaunchConfiguration('web'),
             web_port=LaunchConfiguration('web_port'),
-            db_path=FAKE_DB),                   # fake 기록이 실제 DB 에 섞이지 않게
+            db_path=LaunchConfiguration('db_path')),                   # fake 기록이 실제 DB 에 섞이지 않게
     ])
