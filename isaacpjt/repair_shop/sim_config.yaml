@@ -1,18 +1,44 @@
 # Isaac 쪽 설정 · 이름은 repair_common/config 의 robots.yaml · locations.yaml 과 맞춘다
-env_usd: assets/shop.usd            # 드라이브 공유 · git 에 올리지 않음
+# 0.5차: 우현 장면(우리맵) 하나에 상엽 팔 동작을 합친다. 장면에 이미 로봇 · 소품이 있으면 env_usd 만 열고 스폰은 건너뛴다.
+
+env_usd: assets/environment_setting.usd   # 팀 환경 파일 (드라이브 공유 · git 에 올리지 않음) · 우현이 ROS2 그래프 넣은 새 버전으로 교체
+spawn_from_config: false            # true = 아래 robots/items 를 스크립트가 배치 · false = env_usd 안에 이미 있음
+build_graphs: false                 # false = 장면에 저장된 ROS2 그래프 사용 (우현 장면) · true = graphs.py 로 생성
 
 camera:
   width: 640
   height: 480
   rate_hz: 5
 
-robots:                             # spawn = 충전소 좌표 (locations.yaml charge_*)
-  - {name: robot1, usd: assets/robot.usd, spawn: [-2.0, -6.0, -1.57]}
-  - {name: robot2, usd: assets/robot.usd, spawn: [ 0.0, -6.0, -1.57]}
-  - {name: robot3, usd: assets/robot.usd, spawn: [ 2.0, -6.0, -1.57]}
-  - {name: robot4, usd: assets/robot.usd, spawn: [ 4.0, -6.0, -1.57]}
+robots:                             # spawn = 충전소 좌표 (locations.yaml charge_*) · 0.5차는 robot1 만
+  - name: robot1
+    usd: assets/robot.usd
+    spawn: [-2.0, -6.0, -1.57]
+    prim: /World/robot1                              # 장면 안 로봇 루트 prim (우현 장면 기준으로 수정)
+    tcp_prim: /World/robot1/ur10e/tool0              # 그리퍼 기준 프레임 (2F-140 손가락 사이 · 상엽 확인)
+  # - {name: robot2, usd: assets/robot.usd, spawn: [ 0.0, -6.0, -1.57], prim: /World/robot2, tcp_prim: /World/robot2/ur10e/tool0}
+
+# ── 팔 (arm_link.py · arm_motion.py) ─────────────────────────────
+grasp_mode: attach                  # attach = 잡는 순간 공구를 그리퍼에 붙임 (0.5차) · physics = 실제 마찰 파지 (나중 · 지환)
 
 items:                              # 품목 ID 는 repair_common/names.py 와 동일
-  - {id: part_A, usd: assets/part_a.usd, at: stock}
-  - {id: driver, usd: assets/driver.usd, at: tool_rack}
-  - {id: waste,  usd: assets/waste.usd,  at: lift_1_tray}
+  # ★ 0.5차 기본 = 소환 방식: 팔은 로봇 기준 고정 위치로 내려가고, 그리퍼를 닫는 순간 공구가 그리퍼 안으로 들어온다.
+  #   prim 이 장면에 없으면 usd 로 만들고, usd 도 없으면 작은 상자로 대신한다 → 장면을 꾸미지 않아도 된다.
+  driver:
+    prim: /World/items/driver
+    usd: ''                         # 예 /home/rokey/assets/screwdriver.usd (없으면 상자)
+    teleport: true
+    pick_offset: [0.60, 0.0, 0.05]  # 로봇 기준 [앞 m, 왼쪽 m, 바닥에서 높이 m] · 상엽 연습 자세에 맞게
+  # 나중 (실제 위치에서 집기): driver: {prim: /World/items/driver}   ← 팔이 장면 속 공구 위치를 읽어 감
+
+place_targets:                      # 놓을 곳 · 로봇 기준 offset [앞, 왼쪽, 높이] 또는 장면 prim
+  tray: {offset: [0.60, 0.0, 0.0], above: 0.03}       # 작업장 정차 후 로봇 앞
+  rack: {offset: [0.60, 0.0, 0.0], above: 0.03}       # 공구정리대 정차 후 로봇 앞
+  # 장면 prim 쓰기: tray: {prim: /World/lift_1/tray, above: 0.03}  (모양 있으면 윗면 · 빈 Xform 이면 그 높이)
+
+arm:
+  approach_height: 0.12             # 물체 · 놓을 곳 위 접근 높이 (m)
+  lift_height: 0.15                 # 집은 뒤 들어 올리는 높이 (m)
+  grasp_quat: [0.0, 1.0, 0.0, 0.0]  # 그리퍼 자세 (w, x, y, z) · '로봇이 보는 방향' 기준 (상엽 테스트에서 로봇이 +x 를 볼 때의 값)
+  teleport_drop: 0.03               # teleport 때 공구를 그리퍼 끝에서 얼마나 아래에 둘지 (m)
+  step_timeout: 20.0                # 단계 하나 최대 시간 (s) · 넘으면 fail timeout

@@ -1,18 +1,24 @@
-"""Isaac 쪽 팔 명령 수신 (PC A · isaac_python 전용) · isaacpjt/repair_shop/arm_link.py 로 복사
+"""Isaac 쪽 팔 명령 수신 · 실행 (PC A · isaac_python 전용)
 
 표준 메시지(std_msgs/String)만 쓴다. repair_interfaces import 금지.
 반드시 enable_extension('isaacsim.ros2.bridge') + simulation_app.update() 이후에 import 한다.
 
-약속 (docs/04_팔_연동_약속.md)
+약속 (docs/INTERFACES.md)
   구독 /<ns>/arm_cmd    : "<id> pick <item>"  |  "<id> place <preset>"
   발행 /<ns>/arm_result : "<id> ok"           |  "<id> fail <이유>"
 
-run_sim.py 메인 루프에서 매 프레임:
-    link.spin()                      # 새 명령 받기
-    cmd = link.take()                # (id, 'pick', 'driver') 또는 None
-    ... 팔 동작 상태머신이 끝나면 ...
-    link.reply(cid, True)            # 또는 link.reply(cid, False, 'grasp_lost')
+구성
+  ArmLink : ROS 토픽 받기 · 결과 보내기
+  ArmTask : pick / place 단계 진행 (좌표는 매번 장면 prim 에서 읽음 · 숫자 좌표 없음)
+  ArmMotion (arm_motion.py) : 실제 팔 · 그리퍼 움직임 ← 상엽이 채우는 곳
+
+grasp_mode (sim_config.yaml)
+  attach  : 그리퍼를 닫는 순간 공구 물리를 끄고(kinematic) 그리퍼 끝을 따라오게 함 → 놓을 때 해제 (0.5차)
+  physics : 실제 마찰 파지. 들고 나서 물체가 올라왔는지로 성공 판정 (나중 · 지환)
 """
+import time
+
+import numpy as np
 import rclpy
 from std_msgs.msg import String
 
@@ -20,6 +26,7 @@ ARM_CMD = 'arm_cmd'          # repair_common/names.py 와 같은 값 (Isaac 은 
 ARM_RESULT = 'arm_result'
 
 
+# ── ROS ──────────────────────────────────────────────────────────
 class ArmLink:
     def __init__(self, ns: str):
         if not rclpy.ok():
@@ -59,25 +66,298 @@ class ArmLink:
         self.node.destroy_node()
 
 
-# ── 팔 동작 상태머신 뼈대 (상엽 · UR10e + 2F-140 에 맞게 채움) ───────────────
-class ArmTask:
-    """pick: 물체 위 → 내려가기 → 닫기 → 들기 → 확인 / place: preset 위 → 내려가기 → 열기 → 올라가기.
+# ── 장면 prim 위치 읽기 · 쓰기 ─────────────────────────────────────
+# 시뮬레이션 중에는 물리 결과가 USD 에 바로 안 써질 수 있어서(Fabric) Isaac core API 를 먼저 쓴다.
+_XFORM = None
+_cache = {}
 
-    매 프레임 step() 을 부르고, done 이 True 가 되면 ok / reason 을 읽는다.
-    목표 좌표는 '월드 기준' — Isaac 이 로봇 베이스 위치를 알기 때문에 정차가 조금 틀어져도 맞춰 간다.
+
+def _xform_cls():
+    global _XFORM
+    if _XFORM is None:
+        try:
+            from isaacsim.core.prims import SingleXFormPrim as cls       # Isaac 4.5 ~ 5.x
+        except ImportError:
+            try:
+                from omni.isaac.core.prims import XFormPrim as cls       # 예전 버전
+            except ImportError:
+                cls = False
+        _XFORM = cls
+    return _XFORM
+
+
+def _stage():
+    import omni.usd
+    return omni.usd.get_context().get_stage()
+
+
+def _valid(path):
+    return _stage().GetPrimAtPath(path).IsValid()
+
+
+def _wrap(path):
+    if path not in _cache:
+        _cache[path] = _xform_cls()(path)
+    return _cache[path]
+
+
+def world_pose(path):
+    """prim 의 월드 위치 (x, y, z) 와 쿼터니언 (w, x, y, z). 없으면 None."""
+    if not _valid(path):
+        return None
+    if _xform_cls():
+        p, q = _wrap(path).get_world_pose()
+        return np.array(p, dtype=float), np.array(q, dtype=float)
+    from pxr import Usd, UsdGeom
+    m = UsdGeom.Xformable(_stage().GetPrimAtPath(path)).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    t, q = m.ExtractTranslation(), m.ExtractRotationQuat()
+    im = q.GetImaginary()
+    return np.array([t[0], t[1], t[2]]), np.array([q.GetReal(), im[0], im[1], im[2]])
+
+
+def set_world_pose(path, pos, quat):
+    if _xform_cls():
+        _wrap(path).set_world_pose(position=np.asarray(pos, dtype=float),
+                                   orientation=np.asarray(quat, dtype=float))
+        return
+    from pxr import Gf, UsdGeom
+    xf = UsdGeom.Xformable(_stage().GetPrimAtPath(path))
+    xf.ClearXformOpOrder()
+    xf.AddTranslateOp().Set(Gf.Vec3d(*map(float, pos)))
+    xf.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(
+        Gf.Quatd(float(quat[0]), Gf.Vec3d(*map(float, quat[1:]))))
+
+
+def top_z(path):
+    """prim 경계상자 윗면 z (트레이 · 책상 표면 높이). 모양 없는 빈 Xform(표시용)이면 None."""
+    from pxr import Usd, UsdGeom
+    prim = _stage().GetPrimAtPath(path)
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
+    rng = cache.ComputeWorldBound(prim).ComputeAlignedRange()
+    return None if rng.IsEmpty() else rng.GetMax()[2]
+
+
+def yaw_quat(q):
+    """쿼터니언에서 z축 회전(yaw)만 남긴 쿼터니언 (w, x, y, z)."""
+    w, x, y, z = q
+    yaw = np.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return np.array([np.cos(yaw / 2.0), 0.0, 0.0, np.sin(yaw / 2.0)])
+
+
+def set_kinematic(path, on: bool):
+    from pxr import UsdPhysics
+    prim = _stage().GetPrimAtPath(path)
+    api = UsdPhysics.RigidBodyAPI(prim) if prim.HasAPI(UsdPhysics.RigidBodyAPI) \
+        else UsdPhysics.RigidBodyAPI.Apply(prim)
+    api.CreateKinematicEnabledAttr().Set(bool(on))
+
+
+def spawn_item(path, usd='', size=0.05):
+    """장면에 물체가 없으면 만든다. usd 파일이 있으면 그걸, 없으면 작은 상자(대역)."""
+    import os
+    from pxr import Gf, UsdGeom, UsdPhysics
+    stage = _stage()
+    if usd and os.path.exists(usd):
+        prim = stage.DefinePrim(path, 'Xform')
+        prim.GetReferences().AddReference(usd)
+    else:
+        cube = UsdGeom.Cube.Define(stage, path)
+        cube.CreateSizeAttr(size)
+        cube.CreateDisplayColorAttr([Gf.Vec3f(0.9, 0.5, 0.1)])
+        prim = cube.GetPrim()
+    UsdPhysics.CollisionAPI.Apply(prim)
+    UsdPhysics.RigidBodyAPI.Apply(prim)
+    _cache.pop(path, None)
+    print(f'[arm_link] 물체 생성: {path} ({"usd" if usd and os.path.exists(usd) else "상자 대역"})')
+
+
+# ── 쿼터니언 (w, x, y, z) ─────────────────────────────────────────
+def q_mul(a, b):
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+                     w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                     w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+                     w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
+
+
+def q_inv(q):
+    q = np.asarray(q, dtype=float)
+    return np.array([q[0], -q[1], -q[2], -q[3]]) / float(np.dot(q, q))
+
+
+def q_rot(q, v):
+    return q_mul(q_mul(q, np.array([0.0, *v])), q_inv(q))[1:]
+
+
+# ── pick / place 단계 ─────────────────────────────────────────────
+class ArmTask:
+    """매 프레임 step() 호출. done 이 True 가 되면 ok / reason 을 읽는다.
+
+    held: 로봇별로 run_sim.py 가 유지하는 dict. pick 으로 잡은 물체를 place 때까지 기억한다.
     """
 
-    def __init__(self, op, arg, robot, cfg):
-        self.op, self.arg, self.robot, self.cfg = op, arg, robot, cfg
+    def __init__(self, cid, op, arg, motion, robot_cfg, cfg, held):
+        self.cid, self.op, self.arg = cid, op, arg
+        self.m, self.rcfg, self.cfg = motion, robot_cfg, cfg
+        self.held = held
+        self.arm = cfg['arm']
+        self.attach = cfg.get('grasp_mode', 'attach') == 'attach'
+        self.quat = np.array(self.arm['grasp_quat'], dtype=float)
+        base = world_pose(robot_cfg.get('prim', ''))      # grasp_quat · offset 은 '로봇이 보는 방향' 기준
+        self.base_p = base[0] if base is not None else np.zeros(3)
+        self.base_yaw = yaw_quat(base[1]) if base is not None else np.array([1.0, 0, 0, 0])
+        self.quat = q_mul(self.base_yaw, self.quat)
         self.done, self.ok, self.reason = False, False, ''
-        self.phase = 0
+        self._grab_pos = None
+        self._place_pos = None
+        self.steps = self._plan()
+        self.i = 0
+        self.t0 = time.monotonic()
+
+    # 단계 목록 = (이름, 함수) · 함수는 'running' | 'done' | 'fail'
+    def _plan(self):
+        if self.op == 'pick':
+            item = self.cfg['items'].get(self.arg)
+            if item is None:
+                return self._fail_plan('unknown_item')
+            if self.held.get('item'):
+                return self._fail_plan('already_holding')
+            self.item_path = item['prim']
+            self.item_usd = item.get('usd', '')
+            self.pick_path = item.get('pick_prim') or ('' if 'pick_offset' in item else item['prim'])
+            self.pick_offset = item.get('pick_offset')               # 로봇 기준 [앞, 왼쪽, 높이]
+            self.teleport = bool(item.get('teleport', False))
+            return [('above', lambda: self._goto_item(self.arm['approach_height'])),
+                    ('down', lambda: self._goto_item(0.0)),
+                    ('close', lambda: self.m.gripper(True)),
+                    ('grab', self._grab),
+                    ('lift', lambda: self._goto_item(self.arm['lift_height'])),
+                    ('check', self._check_grasp)]
+        target = self.cfg['place_targets'].get(self.arg)
+        if target is None:
+            return self._fail_plan('unknown_preset')
+        if not self.held.get('item'):
+            return self._fail_plan('not_holding')
+        self.target = target
+        return [('above', lambda: self._goto_place(self.arm['approach_height'])),
+                ('down', lambda: self._goto_place(0.0)),
+                ('open', lambda: self.m.gripper(False)),
+                ('release', self._release),
+                ('up', lambda: self._goto_place(self.arm['approach_height'])),
+                ('home', self.m.home)]
+
+    def _rel(self, offset):
+        """로봇 기준 [앞, 왼쪽, 높이(바닥 기준)] → 월드 좌표."""
+        f, l, z = (float(v) for v in offset)
+        p = self.base_p + q_rot(self.base_yaw, np.array([f, l, 0.0]))
+        p[2] = z
+        return p
+
+    def _fail_plan(self, reason):
+        def f():
+            self.reason = reason
+            return 'fail'
+        return [(reason, f)]
 
     def step(self):
-        # TODO(상엽)
-        #  pick : target = 물체 prim 월드 좌표 (예: /World/items/driver) → 위 0.10 m 접근 → 하강 → 그리퍼 닫기 → 0.15 m 들기
-        #         들고 나서 물체 z 가 처음보다 0.05 m 이상 올라갔으면 ok, 아니면 fail 'grasp_lost'
-        #  place: target = cfg['place_targets'][arg] 월드 좌표 → 위 접근 → 하강 → 그리퍼 열기 → 올라가기 → 홈 자세
-        #  팔 제어: UR10 RMPflow(isaacsim motion generation) 또는 IK + ArticulationController
-        #  한 단계당 최대 시간 넘으면 fail 'timeout'
-        self.done, self.ok = True, False
-        self.reason = 'not_implemented'
+        if self.done:
+            return
+        if self.attach and self.held.get('item'):
+            self._follow()                   # 붙어 있는 동안 매 프레임 그리퍼 끝을 따라감
+        name, fn = self.steps[self.i]
+        r = fn()
+        if r == 'done':
+            self.i += 1
+            self.t0 = time.monotonic()
+            if self.i >= len(self.steps):
+                self.done, self.ok = True, True
+        elif r == 'fail':
+            self.done, self.ok = True, False
+            self.reason = self.reason or name
+        elif time.monotonic() - self.t0 > self.arm['step_timeout']:
+            self.done, self.ok = True, False
+            self.reason = f'timeout_{name}'
+
+    # pick
+    def _goto_item(self, dz):
+        if self._grab_pos is None:            # 위치는 처음 한 번만 읽음 (잡은 뒤엔 같이 움직이므로)
+            if self.pick_path:
+                p = world_pose(self.pick_path)
+                if p is None:
+                    self.reason = 'pick_prim_not_found'
+                    return 'fail'
+                self._grab_pos = p[0]
+            else:
+                self._grab_pos = self._rel(self.pick_offset)
+        return self.m.goto(self._grab_pos + np.array([0.0, 0.0, dz]), self.quat)
+
+    def _grab(self):
+        if self.teleport:                    # 그리퍼 안으로 순간이동 (물체가 어디 있든 · 없으면 만듦)
+            tcp = world_pose(self.rcfg['tcp_prim'])
+            if tcp is None:
+                self.reason = 'tcp_prim_not_found'
+                return 'fail'
+            if not _valid(self.item_path):
+                spawn_item(self.item_path, self.item_usd)
+            set_kinematic(self.item_path, True)
+            down = q_rot(tcp[1], np.array([0.0, 0.0, self.arm.get('teleport_drop', 0.03)]))
+            set_world_pose(self.item_path, tcp[0] + down, tcp[1])
+        obj = world_pose(self.item_path)
+        if obj is None:
+            self.reason = 'item_prim_not_found'
+            return 'fail'
+        if self.attach:
+            tcp = world_pose(self.rcfg['tcp_prim'])
+            if tcp is None:
+                self.reason = 'tcp_prim_not_found'
+                return 'fail'
+            set_kinematic(self.item_path, True)
+            qi = q_inv(tcp[1])               # 그리퍼 기준 물체 상대 위치 저장
+            self.held['offset'] = (q_rot(qi, obj[0] - tcp[0]), q_mul(qi, obj[1]))
+        self.held['item'] = self.item_path
+        self.held['z0'] = obj[0][2]
+        return 'done'
+
+    def _check_grasp(self):
+        if self.attach:
+            return 'done'                    # 붙였으므로 성공으로 본다
+        z = world_pose(self.held['item'])[0][2]
+        if z - self.held['z0'] < 0.05:
+            self.held.clear()
+            self.reason = 'grasp_lost'
+            return 'fail'
+        return 'done'
+
+    def _follow(self):
+        tcp = world_pose(self.rcfg['tcp_prim'])
+        if tcp is None or 'offset' not in self.held:
+            return
+        dp, dq = self.held['offset']
+        set_world_pose(self.held['item'], tcp[0] + q_rot(tcp[1], dp), q_mul(tcp[1], dq))
+
+    # place
+    def _goto_place(self, dz):
+        if self._place_pos is None:
+            if 'offset' in self.target:                      # 로봇 기준 [앞, 왼쪽, 높이]
+                pos = self._rel(self.target['offset'])
+            else:
+                p = world_pose(self.target['prim'])
+                if p is None:
+                    self.reason = 'place_prim_not_found'
+                    return 'fail'
+                pos = p[0].copy()
+                top = top_z(self.target['prim'])             # 모양 있으면 윗면, 빈 Xform 이면 그 높이
+                pos[2] = (top if top is not None else pos[2])
+            pos[2] += self.target.get('above', 0.03)
+            if 'offset' in self.held:        # 물체가 그리퍼보다 아래로 매달린 만큼 그리퍼를 올림
+                pos[2] -= q_rot(self.quat, self.held['offset'][0])[2]
+            self._place_pos = pos
+        return self.m.goto(self._place_pos + np.array([0.0, 0.0, dz]), self.quat)
+
+    def _release(self):
+        path = self.held.get('item')
+        self.held.clear()
+        if path and self.attach:
+            set_kinematic(path, False)       # 물리 다시 켜면 그 자리에 내려앉음
+        return 'done'
