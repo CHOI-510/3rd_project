@@ -21,3 +21,11 @@
 도메인 138에서 `ns:=robot1 fake_nav:=false fake_manip:=true`로 시작한다.
 `/robot1/move_to`로 `tool_rack`, `lift_1_tray`, `charge_A`를 순서대로
 검증하고 `/robot1/amcl_pose`로 위치 오차 5 cm, 자세 오차 3° 이내를 확인한다.
+
+`ekf.yaml`은 장면의 `odom` 자세와 속도를 받아 `odometry/filtered`와
+`odom → base_link`를 발행한다. 개인 정밀 주행 launch의 AMCL 조정값을
+`nav2_params.yaml`에 반영했고, 팀 지도·스폰 초기 자세를 사용한다.
+
+도메인 138의 충전소 근처 짧은 목표에서 EKF·AMCL과 MoveTo를 확인했다.
+같은 목표를 두 번 시도해 접근 후 정렬 시간 초과 1회와 정렬 성공 1회를
+확인했다. 이 변경으로 세 정차 지점 전체를 다시 순회하는 검증은 남아 있다.

@@ -13,6 +13,7 @@ from launch.actions import (
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _setup(context):
@@ -45,10 +46,22 @@ def _setup(context):
                 }.items(),
             ),
         ]))
-        nodes.append(Node(
-            package='repair_navigation', executable='move_to_server', output='screen',
-            parameters=[{'use_sim_time': True}],
-        ))
+        tf_remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+        nodes.extend([
+            Node(
+                package='robot_localization', executable='ekf_node', name='ekf',
+                parameters=[str(navigation / 'params/ekf.yaml')],
+                remappings=tf_remappings, output='screen',
+            ),
+            Node(
+                package='repair_navigation', executable='move_to_server', output='screen',
+                parameters=[{
+                    'use_sim_time': True,
+                    'scan_refine': ParameterValue(LaunchConfiguration('scan_refine'), value_type=bool),
+                }],
+                remappings=tf_remappings,
+            ),
+        ])
     if flag('fake_manip'):
         nodes.append(Node(package='repair_manipulator', executable='fake_pick_place_server', output='screen'))
     else:
@@ -62,5 +75,6 @@ def generate_launch_description():
         DeclareLaunchArgument('use_fake', default_value='false'),
         DeclareLaunchArgument('fake_nav', default_value=''),
         DeclareLaunchArgument('fake_manip', default_value=''),
+        DeclareLaunchArgument('scan_refine', default_value='false'),
         OpaqueFunction(function=_setup),
     ])

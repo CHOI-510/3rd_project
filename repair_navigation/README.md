@@ -1,12 +1,22 @@
 # repair_navigation · 주행
 
-우현 · PC A. `/robotN/move_to`가 map 기준 x·y(m)와 yaw(rad)를 받아 성공 여부를 반환한다. real 서버는 목표를 `/robotN/navigate_to_pose`로 전달하고 Nav2 결과와 취소를 반영한다. fake 서버는 Isaac과 Nav2 없이 동작한다.
+`/robotN/move_to`는 map 기준 x·y(m)와 yaw(rad)를 받는다. 실제 서버는
+Nav2 접근이 성공하면 TF와 필터 odometry를 확인하며 마지막 정차를 보정한다.
+위치·자세가 정차 범위에 들어오고 저속 상태를 1초 유지한 뒤 성공을 반환한다.
+보정 명령은 Nav2 velocity smoother와 collision monitor를 거친다.
+보정 제한시간 초과, 측위 신호 단절, 취소 시 정지 명령을 보내고 액션을 종료한다.
 
 ```bash
-ros2 launch repair_bringup robot.launch.py ns:=robot1 use_fake:=true
-ros2 action send_goal /robot1/move_to repair_interfaces/action/MoveTo '{x: 0.0, y: 3.0, yaw: 1.57}'
-# 실제 주행 서버 + fake 팔. Nav2는 별도 구동
-ros2 launch repair_bringup pc_a.launch.py fake_manip:=true
+ros2 launch repair_bringup robot.launch.py ns:=robot1 fake_nav:=false fake_manip:=true
+ros2 action send_goal /robot1/move_to repair_interfaces/action/MoveTo '{x: -15.5, y: -7.7, yaw: 1.570796}'
 ```
 
-TODO는 [Nav2 맵·파라미터](params/README.md), 다중 로봇 bringup, TF·AMCL, 정차 보정이다. 실제 완료 기준은 각 namespace에서 목표 도달·실패·취소가 반환되고 `amcl_pose`가 상태판에 반영되는 것이다. 외부 `repair_rmf`의 fleet adapter도 이 MoveTo를 사용할 예정이다.
+Isaac은 `odom`과 레이저 정적 TF를 발행한다. EKF는
+`odometry/filtered`와 `odom → base_link`를 발행하고, AMCL은
+`map → odom`과 관제용 `amcl_pose`를 발행한다. 세 TF 프레임에 로봇 이름
+접두사를 붙이지 않는다. 정차 보정은 기본으로 TF를 사용하며
+launch에 `scan_refine:=true`를 주면 선택형 LiDAR 지도 정합을 사용한다.
+
+`ground_truth_localization`은 별도 비교용 실행 파일이다. 월드 기준
+`ground_truth/odom`을 공급하고 AMCL의 map TF 및 자세 발행을 중단한 비교
+실행에서만 사용한다. 기본 통합 launch는 AMCL을 사용한다.
