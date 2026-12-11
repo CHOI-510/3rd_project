@@ -6,6 +6,7 @@ TaskState[] tasks
 LocationState[] locations
 InventoryItem[] inventory
 EventEntry[] events          # 최근 알림 (오래된 것 → 최신)
+EquipmentState[] equipment   # 리프트 · 지게차 · 차량 (equipment.yaml 순서)
 
 # 누적 통계 (DB 기준 · 끝난 작업만)
 uint32 tasks_done
