@@ -1,6 +1,6 @@
 # repair_manipulator · 팔
 
-지환 · PC A. `/robotN/pick_place`는 PICK(품목, Detect의 base frame pose) 또는 PLACE(품목, preset)를 받아 성공 여부를 반환한다. `config/presets.yaml`의 tray·bin·rack 관절각은 실제 모델 확정 후 채운다.
+지환 · PC A. `/robotN/pick_place`는 PICK(품목, Detect의 base frame pose) 또는 PLACE(품목, preset)를 받아 성공 여부를 반환한다. `config/presets.yaml` 은 예전 관절각 방식 자리 (지금 bridge 방식에선 안 씀 · 놓을 곳은 Isaac `sim_config.yaml` 의 `place_targets`).
 
 ```bash
 ros2 launch repair_bringup robot.launch.py ns:=robot1 use_fake:=true

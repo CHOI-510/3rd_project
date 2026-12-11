@@ -1,9 +1,7 @@
 """Isaac Sim 진입점 (PC A)
 
-실행 (Isaac 터미널):
-  isaac_ros
-  cd ~/3rd_project_ws/src/repair_project
-  isaac_python isaacpjt/repair_shop/run_sim.py
+실행 (Isaac 터미널 · 환경 정리는 run_isaac.sh 가 함):
+  isaacpjt/repair_shop/run_isaac.sh            # ROS_DOMAIN_ID=138 ... 처럼 앞에 붙이면 단독 테스트
 
 규칙
 - isaac_python(3.11) 전용. ROS 쪽 setup_env.sh 를 source 한 터미널에서 실행하지 말 것

@@ -6,12 +6,12 @@
   관제 ──PickPlace──▶ pick_place_server ──/robotN/arm_cmd (String)──▶ Isaac
                                        ◀──/robotN/arm_result (String)──
 
-약속 (docs/04_팔_연동_약속.md)
+약속 (docs/INTERFACES.md 「Isaac 표준 브리지 계약」)
   arm_cmd    : "<id> pick <item>"   |  "<id> place <preset>"
   arm_result : "<id> ok"            |  "<id> fail <이유>"
   id 는 이 노드가 1 부터 올리는 정수. 다른 id 의 결과는 무시한다.
 
-TODO(지환 · 1차 이후): IK → joint_command 방식으로 바꿀 때는 pick()/place() 안만 바꾸면 된다.
+TODO(지환 · 1차 이후): MoveIt 으로 바꿀 때는 _send() 자리만 바뀐다 (docs/ROADMAP.md 「MoveIt」).
 """
 import itertools
 import threading

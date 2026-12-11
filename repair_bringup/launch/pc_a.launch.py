@@ -1,5 +1,5 @@
 """PC A (Isaac GPU 노트북) · robots.yaml 의 로봇마다 robot.launch.py 를 한 번씩.
-Isaac Sim 자체는 isaacpjt/ 에서 isaac_python 으로 따로 실행한다.
+Isaac Sim 자체는 isaacpjt/repair_shop/run_isaac.sh 로 따로 실행한다.
 
   ros2 launch repair_bringup pc_a.launch.py [use_fake:=true] [fake_nav:=true] [fake_manip:=true]
   ros2 launch repair_bringup pc_a.launch.py robots:=robot1,robot2     # 1차: 출동하는 2대만 Nav2 · 팔 (3 · 4 는 Isaac 에 spawn 만)

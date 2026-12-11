@@ -195,6 +195,7 @@ function drawMapBase() {
   mapT = { minX, maxY, s: W / (maxX - minX), W, H };
   $('map').setAttribute('viewBox', `0 0 ${W} ${H.toFixed(1)}`);
   const waits = new Set(Object.values(L).map((p) => p.wait).filter(Boolean));
+  Object.values(cfg.locations.workplaces || {}).forEach((w) => (w.park || []).forEach((p) => waits.add(p)));   // 작업장 옆 대기 칸도 점선 원
   const parts = [];
   for (const [name, p] of Object.entries(L)) {
     const [x, y] = toMap(p.x, p.y);

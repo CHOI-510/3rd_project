@@ -145,7 +145,7 @@ class ControlNode(Node):
             return res
         task.done_event.set()
         if task.state == TaskState.ASSISTING:
-            res.message = f'{task.id} 정비 완료 → 회수 로봇 배정'
+            res.message = f'{task.id} 정비 완료 → 회수 시작'
         else:
             res.message = f'{task.id} 정비 완료 접수 (운반이 끝나면 바로 회수 시작)'
         res.accepted = True

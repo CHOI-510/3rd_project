@@ -8,9 +8,9 @@ ROS 쪽 `setup_env.sh` 를 source 한 터미널과 분리한다.
 `odom → base_link` TF와 필터 odometry는 ROS의 EKF가 발행한다.
 
 ```bash
-isaac_ros
 cd ~/3rd_project_ws/src/repair_project
-isaac_python isaacpjt/repair_shop/run_sim.py
+isaacpjt/repair_shop/run_isaac.sh                     # 통합 (도메인 136)
+ROS_DOMAIN_ID=138 isaacpjt/repair_shop/run_isaac.sh   # 단독 테스트 · Isaac 이 다른 곳이면 ISAAC_DIR=...
 ```
 
 | 파일 | 역할 | 담당 |

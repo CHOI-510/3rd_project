@@ -35,11 +35,11 @@
 
 ### 집 PC 단독 테스트 (robot1 한 대)
 
-본인 파트만 진짜, 나머지는 fake 로 관제까지 한 사이클 돌려 본다. 한 PC 라 `local` · 도메인 136 그대로 (`run_isaac.sh` 가 136 고정).
+본인 파트만 진짜, 나머지는 fake 로 관제까지 한 사이클 돌려 본다. 한 PC 라 `local`. 도메인은 기본 136 (같은 네트워크에 팀원이 있으면 모든 터미널에 본인 번호 · `ROS_DOMAIN_ID=<ID> run_isaac.sh`).
 
 ```bash
 # 0. (선택 · 커밋 X) 가볍게: sim_config.yaml 의 spawn_from_config: false → robot1 만 뜸
-# 1. Isaac — Isaac 이 ~/isaacsim 에, 레포가 ~/3rd_project_ws/src/repair_project 에 있어야 함 (run_isaac.sh 가정)
+# 1. Isaac — 기본 ~/isaacsim (다르면 ISAAC_DIR=<경로> 를 앞에)
 isaacpjt/repair_shop/run_isaac.sh                      # 창 뜨면 Play → 팔 접히는지 확인
 # 2. robot1 주행 + 팔 (실제 파지는 로봇이 진짜로 물체 앞에 서야 하므로 주행도 진짜)
 source setup_env.sh a local
@@ -57,126 +57,70 @@ ros2 run repair_control cli request driver --robots robot1             # 또는 
 
 ---
 
-## 2차 이후 · 전체 그림은 [ROADMAP.md](ROADMAP.md) (비전 3종 · MoveIt · RMF · 협동 · 판단 포함)
+## 통합 날 절차 (매번 공통)
 
-## 2차 준비 (12/15 ~) · 관제 쪽은 미리 해 둠
+### 전날까지
 
-- 장비 수동 조작 (리프트 1 · 2 · 지게차 · 차량 2대) · 정비구역 상태 · 차량 입출고 규칙 · `require_vehicle` → [장비 문서](EQUIPMENT.md)
-- Isaac 쪽 남은 것 (상엽): 지게차 `ForkliftMotion` · 차량 `VehicleMotion` · 건물 밖 주차 자리 `parking_1 · 2` 좌표
-- 그다음: 입고 → 리프트 → 작업 → 출고를 자동으로 이을지, Open-RMF (lift · door) 로 붙일지
+- [ ] 각자 본인 줄 완료 기준(위 표)까지 확인하고 PR → main 머지. 인터페이스가 바뀌었으면 단톡 공지.
+- [ ] 상엽 · 우현: 장면과 `locations.yaml` 좌표 대조 · 지환: 손목 카메라 · TF · 파지 확인.
+- [ ] 각자 `./test.sh` · `./test.sh --smoke`. 아직 진짜가 안 되는 파트는 통합 날 fake 로 ([테스트](TESTING.md)).
 
-## 0.5차 (12/11) · robot1 한 대 · 완료 (기록)
-
-시나리오: GUI 에서 드라이버 요청 → 공구정리대에서 집어 작업장 트레이에 놓고 복귀 → 정비 완료 → 트레이에서 집어 공구정리대에 놓고 복귀.
-관제 코드는 그대로, 비전은 fake, 팔은 Isaac bridge + **attach 파지** (`isaacpjt/repair_shop/README.md`).
-
-### 각자 할 일 → 각자 브랜치 · PR
-
-| 누구 | 브랜치 예 | 할 일 |
-|---|---|---|
-| 우현 | `chore-<이슈>-locations-0.5` | 장면 USD 를 드라이브로 공유하고 `sim_config.yaml` 의 `env_usd` · `robots[0].prim` 만 수정. 공구정리대 · 작업장 정차 위치에 robot1 을 세우고 `ros2 topic echo /robot1/amcl_pose --once` → `repair_common/config/locations.yaml` 의 `tool_rack` · `lift_1_tray` (+ `*_wait`, `charge_A`). `./test.sh` |
-| 상엽 | `feat-<이슈>-arm-motion` | `arm_motion.py` 의 `goto` · `gripper` · `home` 채우기 (지금 pick 스크립트 코드 옮기기). `sim_config.yaml` 의 `robots[0].tcp_prim` · `arm` · `items` · `place_targets` 만 수정 |
-
-팔은 **소환 방식**: 로봇 앞 고정 위치로 내려가 닫으면 공구가 그리퍼 안으로 들어온다 → 상엽 테스트 장면 · 공구 위치와 무관하게 우현 장면에서 바로 동작. 두 사람은 `sim_config.yaml` 에서 **서로 다른 줄만** 고친다 (충돌 방지).
-
-### 실행
-
-PC A의 `isaacpjt/repair_shop/assets/`에 팀 공유 파일
-`environment_setting_robot1_nav_05.usd`를 둔다. Isaac 실행기에서 저장된
-RTX LiDAR 그래프를 열며 ROS2의 EKF, AMCL, MoveTo 미세정렬은 실제 주행
-launch에서 함께 올라온다. 두 PC A 터미널에서 동일한 ROS 도메인을 사용한다.
-개인 주행 확인은 138, 팀 통합 기본값은 136이다. PC A의 ROS 환경에는
-`ros-jazzy-nav2-bringup`과 `ros-jazzy-robot-localization`이 필요하다.
-
-```bash
-# PC A · Isaac 터미널 (우현 PC · 통합 장면)
-isaac_ros && cd ~/3rd_project_ws/src/repair_project && isaac_python isaacpjt/repair_shop/run_sim.py
-# PC A · ROS 터미널 (안 되는 쪽은 fake_nav:=true / fake_manip:=true)
-ros2 launch repair_bringup robot.launch.py ns:=robot1 fake_nav:=false fake_manip:=false
-# PC C · 비전 fake
-ros2 launch repair_bringup pc_c.launch.py use_fake:=true
-# PC B · 관제와 GUI
-ros2 launch repair_bringup pc_b.launch.py
-```
-
-주행만 먼저 볼 때는 `fake_manip:=true`로 실행한다. `/robot1/scan`,
-`/robot1/odometry/filtered`, `/robot1/amcl_pose`가 들어온 뒤 목표를 보낸다.
-
-단계 확인: `move_to`(tool_rack) → `arm_cmd "1 pick driver"` → `move_to`(lift_1_tray) → `arm_cmd "2 place tray"` → GUI 한 사이클.
-
-0.5차 당일에는 PC B에서 관제가 읽는 로컬 `robots.yaml`에 robot1만 남기고 `drain_moving`을 낮춘다. 회수 단계 재배정 때 배터리 기준 미달을 방지한다. 이 로컬 변경은 커밋하지 않는다.
-
-## 전날까지
-
-- [ ] 은정이 인터페이스 버전을 확인하고 팀 변경을 리뷰 후 PR로 머지한다.
-- [ ] 상엽·우현이 시뮬레이터와 `locations.yaml` 좌표를 대조한다. 지환은 팔 preset·비전 모델과 TF를 확인한다.
-- [ ] 각자 `./test.sh`, 빌드, `./test.sh --smoke`를 진행한다. real 기능이 준비되지 않은 단계는 해당 fake로 통합한다. [테스트](TESTING.md)
-
-## 모든 PC에서 동일 환경 맞추기
+### 모든 PC 같은 커밋 · 클린 빌드
 
 ```bash
 cd ~/3rd_project_ws/src/repair_project
-git switch main
-git pull --ff-only
-git rev-parse --short HEAD                     # 세 PC가 같은 값인지 서로 확인
-cd ~/3rd_project_ws && rm -rf build install log  # 예전 인터페이스 빌드가 남지 않게 클린 빌드
-source src/repair_project/setup_env.sh a       # PC A는 a, PC B는 b, PC C는 c
+git switch main && git pull --ff-only
+git rev-parse --short HEAD                       # 세 PC 가 같은 값인지 서로 확인
+cd ~/3rd_project_ws && rm -rf build install log  # 예전 인터페이스 빌드가 남지 않게
+source src/repair_project/setup_env.sh a         # PC A=a · PC B=b · PC C=c
 ```
 
-인터페이스(`repair_interfaces`)가 바뀐 뒤에는 세 PC 모두 클린 빌드한다. 한 PC라도 이전 정의로 빌드되어 있으면 메시지가 맞지 않아 통신이 안 된다.
+유선 IP 가 `fastdds_whitelist.xml`(10.10.0.1~5)에 있는지, `ROS_DOMAIN_ID=136` 인지 확인. 실행 순서는 [SETUP 「3-3. 통합」](SETUP.md).
 
-팀이 합의한 feature 빌드를 시험할 때는 같은 브랜치·커밋을 사용한다. 유선 IP가 `fastdds_whitelist.xml`의 10.10.0.1~5에 있는지 확인하고 `ROS_DOMAIN_ID=136`, `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` 설정으로 상대 PC의 토픽이 보이는지 확인한다. 단일 PC 시험은 `local` 인자를 사용한다.
+### 기능 하나씩 진짜로 바꾸기
 
-## 의존 기능부터 교체
+전부 fake 로 한 사이클 → 아래 순서로 하나씩 진짜로. 막히면 그 launch 만 fake 로 되돌리고 계속.
 
-| 단계 | 실행 | 통과 조건 |
-|---|---|---|
-| Isaac · PC A · 상엽 | 별도 Isaac 터미널에서 [run_sim.py](../isaacpjt/repair_shop/README.md) | 로봇별 센서·관절 토픽과 스폰 확인. 현재 그래프·스폰 TODO |
-| 주행 · PC A · 우현 | `ros2 launch repair_bringup pc_a.launch.py fake_manip:=true` | 별도 Nav2에서 MoveTo 성공·실패·취소, `amcl_pose` 확인 |
-| 비전 · PC C · 지환 | `ros2 launch repair_bringup pc_c.launch.py` | Detect 성공 시 base frame 좌표 확인. 현재 real은 실패 반환 |
-| 팔 · PC A · 지환 | `ros2 launch repair_bringup pc_a.launch.py fake_nav:=true` | 지정 preset에 실제로 배치. 현재 real은 실패 반환 |
-| 관제 · PC B · 은정 | `ros2 launch repair_bringup pc_b.launch.py web:=true` | GUI·웹에서 작업 상태 일치, smoke 성공, SQLite 이력 조회 |
+| 순서 | 진짜로 | 실행 | 통과 조건 |
+|---|---|---|---|
+| 1 | Isaac (상엽) | `run_isaac.sh` → Play | 4대 spawn · `/robotN/scan` · `/clock` 하나 · 팔 접힘 |
+| 2 | 주행 (우현) | `pc_a.launch.py robots:=robot1,robot2 fake_manip:=true` | 2대 동시 MoveTo 성공 · `amcl_pose` |
+| 3 | 팔 (지환) | `fake_manip` 빼고 다시 | `arm_cmd` → 실제 집기 · 놓기 성공 |
+| 4 | 비전 (지환) | `pc_c.launch.py` (use_fake 빼기) | Detect 가 `robotN/base_link` 좌표 반환 · 그 좌표로 집기 |
+| 5 | 관제 · 화면 (은정) | `pc_b.launch.py web:=true` | GUI · 웹 상태 일치 · 한 사이클 SUCCESS · DB 이력 |
+| (선택) | 장비 (상엽) | `fake_equipment.launch.py real:=lift_1,lift_2` | GUI 버튼으로 Isaac 리프트 오르내림 |
 
 ```bash
 ros2 action send_goal /robot1/move_to repair_interfaces/action/MoveTo '{x: 0.0, y: 3.0, yaw: 1.57}'
 ros2 service call /vision/detect repair_interfaces/srv/Detect '{robot_id: robot1, item: part_A}'
 ros2 action send_goal /robot1/pick_place repair_interfaces/action/PickPlace '{mode: 1, item: part_A, preset: tray}'
 ros2 run repair_control cli status
-ros2 run repair_control cli smoke
-ros2 run repair_database db_report
 ```
 
-통합 시험 기록을 운영 DB에서 분리해야 하면 PC B launch에 `db_path:=/tmp/repair_integration.db`를 지정하고 리포트에도 같은 경로를 전달한다. 문제가 난 기능의 launch를 종료한 뒤 `fake_nav:=true`, `fake_manip:=true` 또는 PC C의 `use_fake:=true`로 교체한다. 수정은 feature 브랜치와 리뷰 PR을 사용한다.
+### 통합 중 규칙
 
-막힌 지점 · 원인 · 해결은 이슈로 남긴다 (라벨 `fix`). 발표의 트러블슈팅 자료가 된다.
+- **Isaac 을 재시작하면 robot.launch · 관제도 재시작** (시뮬 시간 · `arm_cmd` 번호가 초기화됨).
+- `arm_cmd` 수동 발행은 `901 pick driver` 처럼 큰 번호 (관제가 쓰는 번호와 겹치면 Isaac 이 무시).
+- `initialpose` 는 로봇이 충전소에 있지 않을 때만.
+- 통합 시험 기록을 따로 두려면 `pc_b.launch.py db_path:=/tmp/repair_integration.db`.
+- 막힌 지점 · 원인 · 해결은 이슈로 (라벨 `fix`) → 발표 트러블슈팅 자료.
 
-## 2차 장비 후보
+## 2차 이후
 
-PC A에서 [장비 fake](EQUIPMENT.md)를 독립 실행한다. 실제 환경 스폰·구동·정지·상태 검증과 관제 연결이 준비되면 팀 리뷰에서 통합 여부를 정한다.
+전체 그림 · 실현 가능성은 [ROADMAP.md](ROADMAP.md) (비전 3종 · MoveIt · 협동 · RMF).
+관제 쪽 미리 해 둔 것: 장비 수동 조작(리프트 1 · 2 · 지게차 · 차량 2대) · 정비구역 상태 · 입출고 규칙 · `require_vehicle` → [장비](EQUIPMENT.md).
+Isaac 쪽 남은 것 (상엽): 지게차 `ForkliftMotion` · 차량 `VehicleMotion` · 건물 밖 주차 자리 좌표.
 
-## 0.5차 통합 결과 (12/11 · 성공)
+## 기록 · 0.5차 (12/11 · 성공)
 
-robot1 · 스패너 소환 방식으로 GUI 요청 → tool_rack pick → lift_1_tray place → 복귀 → 정비 완료 → 회수 → SUCCESS 한 사이클 확인.
+robot1 한 대 · 스패너 · **소환 방식(attach) 팔** · fake 비전 · 트레이에 두고 복귀하는 축소판으로
+GUI 요청 → tool_rack pick → lift_1_tray place → 복귀 → 정비 완료 → 회수 → SUCCESS 한 사이클.
+(이름은 0.5차, 팔이 소환 방식이라 팀 내부적으론 0.3차)
 
-### 실행 순서 (꼭 이 순서)
-1. PC A 터미널 1: `isaacpjt/repair_shop/run_isaac.sh` → 창 뜨면 **Play** → 팔이 접히는지 확인
-   (시스템 ROS 를 source 한 터미널에서 Isaac 을 그냥 실행하면 rclpy 충돌로 죽는다. 이 스크립트가 정리한다)
-2. PC A 터미널 2: `source setup_env.sh a && ros2 launch repair_bringup robot.launch.py ns:=robot1 fake_nav:=false fake_manip:=false`
-3. PC B: `pc_c.launch.py use_fake:=true` → `pc_b.launch.py` → GUI 에서 요청
-
-### 규칙
-- Isaac 재시작 = 터미널 2 · 관제도 재시작 (시뮬 시간 · arm_cmd 번호 초기화)
-- 통합 중 `arm_cmd` 수동 발행 금지 (번호 중복 → Isaac 이 무시). 테스트는 `901 pick wrench` 처럼 큰 번호
-- `initialpose` 는 로봇이 충전소가 아닐 때만
-
-### 통합하며 바꾼 것
-- 팔: 시작 · 매 pick/place 뒤 home(주행 자세)으로 접고 응답, 주행 중 공구가 그리퍼를 따라감 (`run_sim.py`)
-- 소환 위치: 루트 prim(스폰 자리 고정) 대신 움직이는 `base_link` 기준 (`arm_link.py`)
-- Nav2: collision_monitor Stop 끔(임시) · 라이다 0.8 m 이내 점 장애물 제외 · 속도 0.8 m/s · 회전 1.5 rad/s (`nav2_params.yaml`)
+통합하며 바꾼 것
+- 팔: 시작 · 매 pick/place 뒤 home(주행 자세)으로 접고 응답 · 주행 중 공구가 그리퍼를 따라감 (`run_sim.py`)
+- 소환 위치: 루트 prim 대신 움직이는 `base_link` 기준 (`arm_link.py`)
+- Nav2: collision_monitor Stop 끔(임시) · 라이다 0.8 m 이내 점 제외 · 속도 0.8 m/s · 회전 1.5 rad/s (`nav2_params.yaml`)
 - 관제 MoveTo 타임아웃 300 s · inventory 에 wrench · driver/wrench 모두 스패너 USD
 
-### 1차 전 TODO
-- 라이다 자기 팔 필터 → collision_monitor 재활성 / `_HOME` 을 라이다 위로
-- 작업장 출발 버벅임 · tool_rack 정차 거리
-- arm_cmd id 재시작 대응 · sim_config 절대경로 · 에셋 관리(LFS/드라이브)
-- 실제 Detect · robot2 · robots.yaml 원복
+그때 남긴 TODO 는 전부 위 「1차」 표로 옮겼다 (라이다 팔 필터 · 출발 버벅임 · arm_cmd id · 실제 Detect · robot2 · robots.yaml).

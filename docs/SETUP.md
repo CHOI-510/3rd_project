@@ -9,7 +9,7 @@
 | OS · ROS | Ubuntu 24.04 · ROS 2 Jazzy (`/opt/ros/jazzy`) |
 | 워크스페이스 | `~/3rd_project_ws` · 레포는 `~/3rd_project_ws/src/repair_project` (**폴더 이름 고정**) |
 | DDS | `rmw_fastrtps_cpp` · `ROS_DOMAIN_ID=136` (통합) · 유선 IP `10.10.0.1~5` (`fastdds_whitelist.xml`) |
-| Isaac Sim | 5.1 · `~/isaacsim` 에 설치 (`run_isaac.sh` 가 이 경로를 씀) · GPU PC 만 |
+| Isaac Sim | 5.1 · 기본 `~/isaacsim` (다르면 `ISAAC_DIR=<경로> run_isaac.sh`) · GPU PC 만 |
 
 ## 1. 설치 (PC 마다 한 번)
 
@@ -25,10 +25,10 @@ sudo apt install python3-vcstool
 # 레포
 mkdir -p ~/3rd_project_ws/src && cd ~/3rd_project_ws/src
 git clone https://github.com/CHOI-510/rokey10_b2_3rd_project.git repair_project
-cd repair_project && ./test.sh            # 빌드 전에도 되는 단위 테스트 (50 passed)
+cd repair_project && ./test.sh            # 빌드 전에도 되는 단위 테스트 (전부 passed)
 ```
 
-Isaac Sim 은 NVIDIA 안내대로 `~/isaacsim` 에 풀고 `~/isaacsim/python.sh` 가 실행되는지만 확인한다. 다른 위치면 `ln -s <설치경로> ~/isaacsim`.
+Isaac Sim 은 NVIDIA 안내대로 `~/isaacsim` 에 풀고 `~/isaacsim/python.sh` 가 실행되는지만 확인한다. 다른 위치면 `ISAAC_DIR=<설치경로>` 를 붙여 실행하거나 `ln -s <설치경로> ~/isaacsim`.
 장면 · 에셋 USD 는 레포에 들어 있다 (클론만 하면 됨 · 머티리얼 일부는 Isaac 클라우드라 인터넷 필요).
 
 ## 2. 빌드 · 환경 (터미널마다)
@@ -56,7 +56,7 @@ cd ~/3rd_project_ws/src/repair_project && ./test.sh --smoke       # GUI 없이 �
 
 ### 3-2. 한 PC · 내 파트만 진짜 (집 · 주말)
 
-[MERGE.md 「집 PC 단독 테스트」](MERGE.md) 순서 그대로. 요약:
+[MERGE.md 「집 PC 단독 테스트」](MERGE.md) 순서 그대로. 집이라 다른 사람과 안 겹치면 136 그대로, 같은 네트워크에 팀원이 있으면 **모든 터미널에 본인 도메인** (`ROS_DOMAIN_ID=<ID> run_isaac.sh` · ROS 터미널은 `export ROS_DOMAIN_ID=<ID>`). 요약:
 
 ```bash
 isaacpjt/repair_shop/run_isaac.sh                              # 터미널 1 · 창 뜨면 Play

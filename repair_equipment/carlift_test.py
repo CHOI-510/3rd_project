@@ -13,7 +13,7 @@ import omni.timeline
 from omni.physx import get_physx_interface
 from isaacsim.core.utils.viewports import set_camera_view
 import omni.usd
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Sdf, Usd, UsdGeom
 
 LIFT = Sdf.Path("/World/car_lift/car_lift")
 CAR = Sdf.Path("/World/LiftSonata")
