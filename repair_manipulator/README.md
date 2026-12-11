@@ -20,3 +20,15 @@ ros2 topic pub --once /robot1/arm_result std_msgs/String '{data: "1 ok"}'
 ```
 
 1차 이후(지환): IK → `joint_command` / `joint_states` 방식으로 바꿀 때는 `pick_place_server.py` 의 `_send()` 자리만 바뀌고 액션은 그대로다. 완료 기준은 실제 집기·놓기와 실패·취소를 Isaac에서 확인하는 것이다.
+
+## 1차 목표 (12/14) · 지환
+
+팔은 Isaac 쪽 코드(`isaacpjt/repair_shop/arm_link.py` · `arm_motion.py` · `sim_config.yaml` 의 `grasp_mode` · `arm` · `items` · `place_targets`)까지 지환 담당이다. 0.5차의 `arm_motion.py` 는 상엽님이 그리퍼 테스트 겸 대신 채운 것이라 자유롭게 고친다.
+
+- [ ] 소환(`attach` · teleport) → **실제 파지** (`grasp_mode: physics`) · 장면 속 실제 물체 위치에서 집기
+- [ ] 놓기를 로봇 기준 offset → 장면 prim (lift_1 트레이 · 공구정리대 · 폐기물 저장소) 기준으로
+- [ ] Detect 좌표(`robotN/base_link`)를 팔까지 넘기기 — 지금 `arm_cmd` 는 `"<id> pick <item>"` 라 좌표가 없다. 형식을 바꾸면 [INTERFACES](../docs/INTERFACES.md) 수정 · 은정 리뷰
+- [ ] Isaac 재시작 시 `arm_cmd` id 대응 · `_HOME` 자세를 라이다 위로 (우현님 라이다 필터와 같이)
+- [ ] 완료 기준: 집 PC 에서 robot1 진짜 주행 + 진짜 팔 + 진짜 비전 + 관제로 `driver` → `part_A` 한 사이클 SUCCESS
+
+실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)

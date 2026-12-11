@@ -1,6 +1,60 @@
 # 통합 절차 (12/11 0.5차 · 12/14 1차 · 12/15 2차)
 
-## 0.5차 (12/11) · robot1 한 대
+## ★ 1차 (12/14 월 오전) · 지금 목표
+
+**시나리오** (관제 설계도 그대로): 로봇 4대 충전소 spawn → GUI 에서 lift_1 에 **부품A + 드라이버** 요청 →
+배터리 순 2대 출동 (robot1 · robot2) → 각자 stock / tool_rack 에서 **인식 → 실제 파지** → lift_1_tray 에 놓기 → **작업장 옆 대기 칸에서 WAITING** (동기화 ①) →
+작업 ASSISTING → GUI 정비 완료 → **같은 2대**가 트레이에서 폐부품 · 드라이버 회수 → waste · tool_rack 에 놓기 → 충전소 복귀 (동기화 ②) → SUCCESS.
+실패 처리는 관제 규칙 (MOVE 재시도 · PICK 재인식 · 단계 타임아웃).
+
+| | 0.5차 (12/11 · 완료) | 1차 (12/14) |
+|---|---|---|
+| 로봇 | robot1 1대 | 4대 spawn · robot1 · robot2 동시 출동 |
+| 비전 | fake | **진짜 Detect** (손목 D455 → base_link 좌표) |
+| 파지 | 소환 (`grasp_mode: attach` · teleport) | **실제 파지** (`physics` · 장면 속 실제 물체 위치) |
+| 놓기 | 로봇 기준 고정 offset | 장면의 트레이 · 공구정리대 · 폐기물 저장소 prim |
+| 놓은 뒤 | 충전소 복귀 · 정비 완료 때 로봇 재배정 (축소판) | **작업장 옆 대기** · 정비 완료 때 같은 로봇이 회수 (원래 설계) |
+| 품목 | 스패너로 드라이버 대신 | 부품A · 드라이버 · 폐부품 |
+
+### 파트별 할 일 · 완료 기준 (주말 각자 · 본인 PC 에서 확인 후 PR)
+
+| 누구 | 범위 | 할 일 | 완료 기준 |
+|---|---|---|---|
+| **지환** · 팔 · 비전 | `repair_manipulator` · `repair_vision` · Isaac 팔 (`arm_link.py` · `arm_motion.py` · `sim_config.yaml` 의 `grasp_mode` · `arm` · `items` · `place_targets`) | ① 손목 D455 → `/robotN/wrist_cam/{rgb,depth,camera_info}` 발행 (복제 로봇도 robotN 으로) ② `detect_server.py` 진짜 구현 (YOLO 등 → `robotN/base_link` PoseStamped · 미검출 실패 반환) ③ `grasp_mode: physics` + 실제 물체 위치에서 집기 · 놓을 곳 prim 기준 놓기 ④ Detect 좌표를 팔까지 넘기는 방법 확정 (`arm_cmd` 형식이 바뀌면 [INTERFACES](INTERFACES.md) 수정 · 은정 리뷰) ⑤ Isaac 재시작 시 `arm_cmd` id 대응 · `_HOME` 을 라이다 위로 | 집 PC robot1 한 대: 진짜 주행 + 진짜 팔 + 진짜 비전 + 관제로 `driver` 한 사이클 SUCCESS → 이어서 `part_A` (폐부품 회수 포함) SUCCESS |
+| **우현** · 주행 | `repair_navigation` · Nav2 params · `locations.yaml` 좌표 | ① robot1~4 namespace Nav2 (복제 로봇 초기 위치 = `charge_B~D`) ② robot1 · robot2 동시 주행 · 서로 회피 ③ `stock` · `waste` · `*_wait` 실제 좌표 (지금 임시값) + 작업장마다 **대기 칸 2개** (`lift_1_wait_1` · `_2` 등 · 이름은 은정과 맞춤) ④ 라이다 자기 팔 필터 → collision_monitor 재활성 ⑤ 작업장 출발 버벅임 · tool_rack 정차 거리 | `fake_manip:=true` 로 robot1 · robot2 가 stock / tool_rack → lift_1_tray → 충전소를 **동시에** MoveTo 성공 · `./test.sh` 통과 |
+| **상엽** · 환경 · 에셋 | `isaacpjt` 장면 · 스폰 · 에셋 · `repair_equipment` | ① 4대 복제 spawn 확인 (로봇별 토픽 분리 · `/clock` 하나 · GPU 부하) ② 장면에 실제 물체 배치: 부품A (stock) · 드라이버 (ToolTable) · 폐부품 (트레이) ③ 놓을 곳 prim: lift_1 트레이 · 공구정리대 · 폐기물 저장소 → 경로를 `sim_config.yaml` 에 ④ 드라이버 에셋 (지금 스패너로 대신) · 지환님과 2F-140 파지 확인 ⑤ 장비는 2차 후보 · standalone 유지 | 장면을 열면 4대 + 물체 + 놓을 곳 prim 이 있고, 지환님이 그 prim 으로 집기 · 놓기 성공 |
+| **은정** · 관제 | `repair_control` · `gui` · `web` · `bringup` · `common` | ⓪ **작업장 옆 대기 모드**: 놓은 뒤 대기 칸 WAITING · 로봇 유지 → 정비 완료 시 같은 로봇이 회수 (지금 FSM 은 복귀 후 재배정) ① 관제 재시작 시 미완료 작업 정리 (0.5차 T001 고아) ② PICK 재시도 간격 · 재인식 (지금 1 초 안에 2회 끝남) ③ 하트비트 없는 로봇 OFFLINE 표시 ④ 배터리 모델 · `robots.yaml` 1차 값 ⑤ 재고 최소치 알림 ⑥ 1차 launch (robot1 · 2 Nav2 · 3 · 4 는 spawn 만) | `./test.sh --smoke` + 통합 장면에서 2대 동시 시나리오 · GUI 와 웹 상태 일치 |
+
+### 통합 장면 USD 규칙
+
+- 통합 장면 `isaacpjt/repair_shop/assets/environment_setting_robot1_nav_05.usd` 와 에셋 USD 는 **git 에 있다** (클론만 하면 열림 · 머티리얼 일부는 Isaac 클라우드라 인터넷 필요).
+- 장면 USD 는 바이너리라 **git 병합이 안 된다.** 고치기 전에 단톡 공지 · 한 번에 한 사람. 가능하면 장면 대신 `sim_config.yaml` · 코드 (`graphs.py` · `spawn.py`) 로 바꾼다.
+- 새 에셋은 장면 기준 상대경로 (`tools/collect_scene.py`) · 파일 하나 100 MB 이하. 1차부터 `.gitignore` 가 USD 를 막지 않는다 (`*_spawn.usda` 만 제외).
+
+### 집 PC 단독 테스트 (robot1 한 대)
+
+본인 파트만 진짜, 나머지는 fake 로 관제까지 한 사이클 돌려 본다. 한 PC 라 `local` · 도메인 136 그대로 (`run_isaac.sh` 가 136 고정).
+
+```bash
+# 0. (선택 · 커밋 X) 가볍게: sim_config.yaml 의 spawn_from_config: false → robot1 만 뜸
+# 1. Isaac — Isaac 이 ~/isaacsim 에, 레포가 ~/3rd_project_ws/src/repair_project 에 있어야 함 (run_isaac.sh 가정)
+isaacpjt/repair_shop/run_isaac.sh                      # 창 뜨면 Play → 팔 접히는지 확인
+# 2. robot1 주행 + 팔 (실제 파지는 로봇이 진짜로 물체 앞에 서야 하므로 주행도 진짜)
+source setup_env.sh a local
+ros2 launch repair_bringup robot.launch.py ns:=robot1                 # 주행만 볼 땐 fake_manip:=true
+# 3. 비전 (구현 전엔 use_fake:=true)
+ros2 launch repair_bringup pc_c.launch.py
+# 4. 관제 + GUI
+ros2 launch repair_bringup pc_b.launch.py
+ros2 run repair_control cli request driver --robots robot1             # 또는 GUI: 드라이버만 체크 · robot1 지정
+```
+
+- 로봇을 지정하지 않으면 관제가 robot2 까지 배정한다 → robot2 서버가 없으면 그 단계는 실패. 단독 테스트는 **robot1 지정**.
+- Isaac 재시작 = 2 ~ 4 도 재시작 (시뮬 시간 · `arm_cmd` 번호 초기화). `arm_cmd` 수동 발행은 `901 pick driver` 처럼 큰 번호.
+
+---
+
+## 0.5차 (12/11) · robot1 한 대 · 완료 (기록)
 
 시나리오: GUI 에서 드라이버 요청 → 공구정리대에서 집어 작업장 트레이에 놓고 복귀 → 정비 완료 → 트레이에서 집어 공구정리대에 놓고 복귀.
 관제 코드는 그대로, 비전은 fake, 팔은 Isaac bridge + **attach 파지** (`isaacpjt/repair_shop/README.md`).

@@ -20,3 +20,15 @@ launch에 `scan_refine:=true`를 주면 선택형 LiDAR 지도 정합을 사용�
 `ground_truth_localization`은 별도 비교용 실행 파일이다. 월드 기준
 `ground_truth/odom`을 공급하고 AMCL의 map TF 및 자세 발행을 중단한 비교
 실행에서만 사용한다. 기본 통합 launch는 AMCL을 사용한다.
+
+## 1차 목표 (12/14) · 우현
+
+- [ ] robot1~4 namespace Nav2 · AMCL 초기 위치 = `charge_A~D` (복제 로봇은 `clone_spawn.py` 로 장면에 생김)
+- [ ] robot1 · robot2 **동시 주행** · 서로 회피 (장소 겹침은 관제 `reservations` 가 막고, 통로 회피는 Nav2)
+- [ ] `locations.yaml` 의 `stock` · `waste` · `*_wait` 실제 좌표 (지금 임시값) → `./test.sh`
+- [ ] 작업장마다 로봇 2대가 기다릴 **대기 칸 2개** (트레이 옆 · 통로 안 막게 · 이름은 은정과 맞춤)
+- [ ] 라이다 자기 팔 필터 → collision_monitor 재활성 (0.5차 임시로 끔)
+- [ ] 작업장 출발 버벅임 · tool_rack 정차 거리
+- [ ] 완료 기준: `fake_manip:=true` 로 robot1 · robot2 가 stock / tool_rack → lift_1_tray → 충전소 동시 MoveTo 성공
+
+실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)
