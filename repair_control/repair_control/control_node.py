@@ -2,8 +2,9 @@
 
 구성 요소를 조립하고, 외부 인터페이스를 연다.
   서비스  /work/request  /work/done  /work/cancel  /robot/summon  /inventory/adjust  /control/estop
+          /equipment/command (리프트 · 지게차 · 차량 수동 조작)
   토픽    /control/status (SystemStatus)
-  호출    /robotN/move_to  /robotN/pick_place  /vision/detect
+  호출    /robotN/move_to  /robotN/pick_place  /vision/detect  /<장비>/equipment_task
   기록    ~/.ros/repair.db (재고 · 작업 이력 · 알림) — 파라미터 db_path
 
 원칙: 기능 노드끼리는 직접 통신하지 않는다. 모든 흐름은 여기를 거친다.
@@ -17,15 +18,16 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from repair_interfaces.msg import RobotState, TaskState  # noqa: F401
-from repair_interfaces.srv import InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
+from repair_interfaces.srv import EquipmentCommand, InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
 from std_srvs.srv import SetBool
 
 from repair_common import names
-from repair_common.config_loader import load_inventory, load_locations, load_robots
+from repair_common.config_loader import load_equipment, load_inventory, load_locations, load_robots
 
 from .allocator import Allocator
 from .battery_model import BatteryModel
 from .clients import DetectClient, RobotHandle
+from .equipment import EquipmentClient, EquipmentManager
 from repair_database.db import RepairDB, default_path
 from .events import EventLog
 from .inventory import Inventory
@@ -74,6 +76,8 @@ class ControlNode(Node):
         for r in self.robots.values():
             self.reservations.try_acquire(r.home, r.id)
         self.mover = make_backend(self.declare_parameter('move_backend', 'reservations').value, self)
+        self.equipment = EquipmentManager(self, load_equipment(),
+                                          lambda eid: EquipmentClient(self, eid, self.cb))
         self.monitor = StatusMonitor(self, self.cb)
 
         self.create_service(WorkRequest, names.WORK_REQUEST, self.on_work_request, callback_group=self.cb)
@@ -82,8 +86,10 @@ class ControlNode(Node):
         self.create_service(Summon, names.SUMMON, self.on_summon, callback_group=self.cb)
         self.create_service(InventoryAdjust, names.INVENTORY_ADJUST, self.on_inventory_adjust, callback_group=self.cb)
         self.create_service(SetBool, names.ESTOP, self.on_estop, callback_group=self.cb)
+        self.create_service(EquipmentCommand, names.EQUIPMENT_COMMAND, self.on_equipment, callback_group=self.cb)
 
-        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대 · 이동 {self.mover.name} · DB {self.db.path}')
+        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대 · 장비 {len(self.equipment.items)}대 · '
+                         f'이동 {self.mover.name} · DB {self.db.path}')
 
     # ── 작업 지시
     @safe
@@ -189,9 +195,19 @@ class ControlNode(Node):
         self.estop = bool(req.data)
         for r in self.robots.values():
             r.set_estop(self.estop)
+        if self.estop:
+            self.equipment.estop()
         res.success = True
         res.message = '비상정지' if self.estop else '비상정지 해제'
         self.events.warn(res.message)
+        return res
+
+    # ── 장비 (리프트 · 지게차 · 차량)
+    @safe
+    def on_equipment(self, req, res):
+        res.accepted, res.message = self.equipment.command(req.equipment_id, req.operation, req.target)
+        if not res.accepted:
+            self.events.warn(f'장비 명령 거절: {res.message}')
         return res
 
 

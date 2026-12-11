@@ -1,0 +1,198 @@
+"""장비 수동 조작 (리프트 1 · 2 · 지게차 · 차량) · equipment.yaml.
+
+GUI · CLI → /equipment/command → 여기서 검사 → /<장비>/equipment_task (EquipmentTask 액션).
+로봇 시나리오와는 별개다 (1차: 작업자가 버튼으로 조작 · 2차 이후 시나리오에 묶을지 결정).
+
+- 장비마다 동시에 명령 1개. 실행 중이면 거절, stop 은 진행 중 명령 취소.
+- 비상정지면 진행 중 명령을 모두 취소하고 새 명령을 거절한다.
+- 안전 규칙
+    차량 입출고: 그 리프트가 내려가 있고(lowered) 멈춰 있을 때만 · 입고는 차가 밖에 있을 때 · 출고는 그 리프트에 있을 때
+    리프트: 차량이 그 리프트로 드나드는 중이면 못 움직임
+    지게차: 빈손일 때만 꺼내기(pick) · 들고 있을 때만 내려놓기(place)
+- 위치 · 화물 상태는 '성공한 명령'으로 관제가 기억한다 (장비 서버가 실제 상태를 확인한 뒤 성공을 돌려주는 계약).
+"""
+import threading
+
+from repair_interfaces.msg import EquipmentState
+
+STOP = 'stop'
+
+
+class Equipment:
+    def __init__(self, eid: str, cfg: dict, client):
+        self.id = eid
+        self.label = cfg.get('label', eid)
+        self.kind = cfg.get('kind', '')
+        self.ops = {op: list(t or []) for op, t in (cfg.get('ops') or {}).items()}
+        self.home = cfg.get('home', '')
+        self.client = client
+        self.state = EquipmentState.IDLE
+        self.position = {'lift': 'lowered', 'vehicle': 'outside'}.get(self.kind, self.home)
+        self.holding = False
+        self.command = ''
+        self.op, self.target = '', ''
+        self.phase = ''
+        self.message = ''
+
+    def busy(self) -> bool:
+        return self.state == EquipmentState.BUSY
+
+    def to_msg(self) -> EquipmentState:
+        m = EquipmentState()
+        m.equipment_id, m.label, m.kind = self.id, self.label, self.kind
+        m.state = self.state
+        if self.state != EquipmentState.BUSY and not self.client.ready():
+            m.state = EquipmentState.OFFLINE
+        m.position = self.position
+        m.holding = self.holding
+        m.command, m.phase, m.message = self.command, self.phase, self.message
+        return m
+
+
+class EquipmentManager:
+    def __init__(self, node, cfg: dict, make_client):
+        """make_client(equipment_id) → send(op, target, on_phase) -> (ok, msg) · cancel() · ready() 를 가진 객체."""
+        self.node = node
+        self.lock = threading.Lock()
+        self.items = {eid: Equipment(eid, c or {}, make_client(eid)) for eid, c in (cfg.get('equipment') or {}).items()}
+
+    def to_msgs(self):
+        return [e.to_msg() for e in self.items.values()]
+
+    # ── 명령
+    def command(self, eid: str, op: str, target: str = ''):
+        """→ (accepted, message). 수락하면 백그라운드 스레드에서 실행."""
+        e = self.items.get(eid)
+        if e is None:
+            return False, f'없는 장비: {eid}'
+        if op == STOP:
+            if not e.busy():
+                return False, f'{e.label}: 진행 중인 명령 없음'
+            e.client.cancel()
+            return True, f'{e.label} 정지 요청'
+        if op not in e.ops:
+            return False, f'{e.label}: 할 수 없는 명령 {op} (가능: {", ".join(e.ops)})'
+        targets = e.ops[op]
+        target = (target or '').strip()
+        if targets and target not in targets:
+            return False, f'{e.label} {op}: target 은 {", ".join(targets)} 중 하나'
+        if not targets:
+            target = ''
+        if self.node.estop:
+            return False, '비상정지 중'
+        if not e.client.ready():
+            return False, f'{e.label}: 장비 서버 없음'
+        with self.lock:
+            if e.busy():
+                return False, f'{e.label}: 실행 중 ({e.command})'
+            why = self._blocked(e, op, target)
+            if why:
+                e.message = why
+                return False, f'{e.label}: {why}'
+            e.state, e.op, e.target = EquipmentState.BUSY, op, target
+            e.command = f'{op} {target}'.strip()
+            e.phase, e.message = '', ''
+            if e.kind == 'lift':
+                e.position = 'moving'
+        threading.Thread(target=self._run, args=(e, op, target), daemon=True).start()
+        msg = f'{e.label} {e.command}'
+        self.node.events.info(f'장비 {msg}')
+        return True, msg
+
+    def _blocked(self, e, op, target):
+        """안전 규칙 위반 이유 · 없으면 None. lock 안에서 부른다."""
+        if e.kind == 'vehicle':
+            lift = self.items.get(target)
+            if lift is None:
+                return f'{target} 리프트 없음'
+            if lift.busy() or lift.position != 'lowered':
+                return f'{lift.label} 이 내려가 있지 않음 ({lift.position})'
+            if op == 'enter' and e.position != 'outside':
+                return f'이미 {e.position} 에 있음'
+            if op == 'exit' and e.position != target:
+                return f'{target} 에 없음 (지금 {e.position})'
+        if e.kind == 'lift':
+            for v in self.items.values():
+                if v.kind == 'vehicle' and v.busy() and v.target == e.id:
+                    return f'{v.label} 이 드나드는 중'
+        if e.kind == 'forklift':
+            if op == 'pick' and e.holding:
+                return '이미 화물을 들고 있음'
+            if op == 'place' and not e.holding:
+                return '들고 있는 화물 없음'
+        return None
+
+    def _run(self, e, op, target):
+        def on_phase(p):
+            e.phase = p
+        try:
+            ok, msg = e.client.send(op, target, on_phase)
+        except Exception as ex:                       # 장비 문제로 관제가 멈추면 안 된다
+            ok, msg = False, f'내부 오류: {ex}'
+        with self.lock:
+            e.message = msg or ''
+            if ok:
+                self._apply(e, op, target)
+                e.state = EquipmentState.IDLE
+            else:
+                e.state = EquipmentState.FAILED
+                if e.kind == 'lift':
+                    e.position = 'unknown'            # 중간에 멈춤 → 작업자 확인
+        log = self.node.events.info if ok else self.node.events.warn
+        log(f'장비 {e.label} {e.command} {"완료" if ok else "실패"}' + (f' · {msg}' if msg and not ok else ''))
+
+    @staticmethod
+    def _apply(e, op, target):
+        if e.kind == 'lift':
+            e.position = 'raised' if op == 'raise' else 'lowered'
+        elif e.kind == 'vehicle':
+            e.position = target if op == 'enter' else 'outside'
+        elif e.kind == 'forklift':
+            e.position = e.home if op == 'home' else target
+            if op == 'pick':
+                e.holding = True
+            elif op == 'place':
+                e.holding = False
+
+    def estop(self):
+        for e in self.items.values():
+            if e.busy():
+                e.client.cancel()
+
+
+class EquipmentClient:
+    """/<장비>/equipment_task 액션 클라이언트 (블로킹 send · 관제 MultiThreadedExecutor 전제)."""
+
+    def __init__(self, node, eid: str, cb, timeout: float = 300.0):
+        from rclpy.action import ActionClient
+        from repair_interfaces.action import EquipmentTask
+
+        from repair_common import names
+        self._Goal = EquipmentTask.Goal
+        self.name = names.ns(eid, names.EQUIPMENT_TASK)
+        self.client = ActionClient(node, EquipmentTask, self.name, callback_group=cb)
+        self.timeout = timeout
+        self._goal = None
+
+    def ready(self) -> bool:
+        return self.client.server_is_ready()
+
+    def cancel(self):
+        gh = self._goal
+        if gh is not None:
+            gh.cancel_goal_async()
+
+    def send(self, op, target, on_phase):
+        from .clients import wait_future
+        goal = self._Goal()
+        goal.operation, goal.target = op, target
+        gh = wait_future(self.client.send_goal_async(goal, feedback_callback=lambda f: on_phase(f.feedback.phase)), 5.0)
+        if gh is None or not gh.accepted:
+            return False, f'{self.name} goal 거절'
+        self._goal = gh
+        res = wait_future(gh.get_result_async(), self.timeout)
+        self._goal = None
+        if res is None:
+            gh.cancel_goal_async()
+            return False, f'시간 초과 ({self.timeout:.0f}s) → 취소'
+        return bool(res.result.success), res.result.message

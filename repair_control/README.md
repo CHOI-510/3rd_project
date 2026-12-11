@@ -3,7 +3,7 @@
 은정 · PC B. 작업 요청, 완료·취소, 소환, 재고 조정과 비상정지 서비스를 받는다. GUI·웹·CLI에는 `/control/status`를 발행하고 주행·팔·비전에 작업을 요청한다. [인터페이스](../docs/INTERFACES.md)
 
 `allocator.py`는 로봇을 배정하고, `task_manager.py`, `scenario_fsm.py`는 작업 상태와 실행을 관리한다.
-`inventory.py`, `events.py`는 재고와 알림 정책을 담당한다. `repair_database`는 관제가 전달한 내용을 저장한다.
+`inventory.py`, `events.py`는 재고와 알림 정책을, `equipment.py`는 리프트 · 지게차 · 차량 수동 조작(`/equipment/command`)을 담당한다. `repair_database`는 관제가 전달한 내용을 저장한다.
 
 ```bash
 ros2 launch repair_bringup pc_b.launch.py gui:=false

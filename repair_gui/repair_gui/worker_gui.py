@@ -2,6 +2,7 @@
 
 보는 것: /control/status (로봇 · 작업 · 재고)
 하는 것: 작업 지시(자동 배정 / 로봇 지정) · 정비 완료 · 작업 취소 · 로봇 소환 · 재고 조정 · 비상정지
+        장비 조작 (리프트 1 · 2 올리기/내리기 · 지게차 부르기/꺼내기/내려놓기/복귀 · 차량 입고/출고 · equipment.yaml)
 모든 요청은 관제 서비스로만 보낸다. 로봇 노드를 직접 부르지 않는다.
 
 ROS 는 백그라운드 스레드에서 spin, 화면은 QTimer 로 300 ms 마다 최신 상태를 그린다.
@@ -17,12 +18,12 @@ import rclpy
 from PyQt5 import QtCore, QtGui, QtWidgets
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from repair_interfaces.msg import ItemRequest, RobotState, SystemStatus, TaskState
-from repair_interfaces.srv import InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
+from repair_interfaces.msg import EquipmentState, ItemRequest, RobotState, SystemStatus, TaskState
+from repair_interfaces.srv import EquipmentCommand, InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
 from std_srvs.srv import SetBool
 
 from repair_common import names
-from repair_common.config_loader import load_locations, load_robots
+from repair_common.config_loader import load_equipment, load_locations, load_robots
 
 ROBOT_STATE = {
     RobotState.CHARGING: ('충전 대기', '#2e9d5b'), RobotState.MOVING: ('이동', '#2f6fb2'),
@@ -31,6 +32,12 @@ ROBOT_STATE = {
     RobotState.BLOCKED: ('막힘', '#d79a1e'), RobotState.FAILED: ('실패', '#c8423b'),
     RobotState.ESTOP: ('비상정지', '#c8423b'),
 }
+EQUIP_STATE = {
+    EquipmentState.IDLE: ('대기', '#2e9d5b'), EquipmentState.BUSY: ('동작 중', '#2f6fb2'),
+    EquipmentState.FAILED: ('실패', '#c8423b'), EquipmentState.OFFLINE: ('연결 없음', '#6b7a8c'),
+}
+OP_LABEL = {'raise': '올리기', 'lower': '내리기', 'goto': '부르기', 'pick': '꺼내기', 'place': '내려놓기',
+            'home': '복귀', 'enter': '입고', 'exit': '출고'}
 TASK_STATE = {
     TaskState.PREPARING: ('접수', '#6b7a8c'), TaskState.WORKING: ('진행', '#2f6fb2'),
     TaskState.ASSISTING: ('정비 중', '#d79a1e'), TaskState.SUCCESS: ('완료', '#2e9d5b'),
@@ -52,6 +59,7 @@ class GuiNode(Node):
             'summon': self.create_client(Summon, names.SUMMON),
             'inv': self.create_client(InventoryAdjust, names.INVENTORY_ADJUST),
             'estop': self.create_client(SetBool, names.ESTOP),
+            'equip': self.create_client(EquipmentCommand, names.EQUIPMENT_COMMAND),
         }
 
     def _on_status(self, msg):
@@ -157,6 +165,31 @@ class MainWindow(QtWidgets.QMainWindow):
         btn.clicked.connect(self.on_summon)
         f.addRow(btn)
         left.addWidget(g)
+
+        g = QtWidgets.QGroupBox('장비 조작')
+        f = QtWidgets.QFormLayout(g)
+        for eid, c in (load_equipment().get('equipment') or {}).items():
+            row = QtWidgets.QHBoxLayout()
+            ops = c.get('ops') or {}
+            targets = []
+            for t in ops.values():
+                targets += [x for x in (t or []) if x not in targets]
+            combo = None
+            if targets:
+                combo = QtWidgets.QComboBox()
+                combo.addItems(targets)
+                row.addWidget(combo, 2)
+            for op in ops:
+                b = QtWidgets.QPushButton(OP_LABEL.get(op, op))
+                b.clicked.connect(lambda _, e=eid, o=op, cb=combo, need=bool(ops[op]):
+                                  self.on_equipment(e, o, cb.currentText() if (cb and need) else ''))
+                row.addWidget(b, 1)
+            b = QtWidgets.QPushButton('정지')
+            b.setStyleSheet('color:#c8423b')
+            b.clicked.connect(lambda _, e=eid: self.on_equipment(e, 'stop', ''))
+            row.addWidget(b, 1)
+            f.addRow(c.get('label', eid), row)
+        left.addWidget(g)
         left.addStretch()
 
         # ── 가운데: 작업 현황
@@ -185,6 +218,12 @@ class MainWindow(QtWidgets.QMainWindow):
         gl = QtWidgets.QVBoxLayout(g)
         self.robot_table = _table(['로봇', '상태', '배터리', '위치', '작업'])
         gl.addWidget(self.robot_table)
+        right.addWidget(g, 1)
+
+        g = QtWidgets.QGroupBox('장비 상태')
+        gl = QtWidgets.QVBoxLayout(g)
+        self.equip_table = _table(['장비', '상태', '위치', '화물', '명령 · 단계'])
+        gl.addWidget(self.equip_table)
         right.addWidget(g, 1)
 
         g = QtWidgets.QGroupBox('재고')
@@ -253,6 +292,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.node.call('inv', InventoryAdjust.Request(item=self.inv_table.item(row, 0).text(), delta=delta))
 
+    def on_equipment(self, eid, op, target):
+        self.node.call('equip', EquipmentCommand.Request(equipment_id=eid, operation=op, target=target))
+
     def on_estop(self, on):
         self.node.call('estop', SetBool.Request(data=on))
 
@@ -274,6 +316,16 @@ class MainWindow(QtWidgets.QMainWindow):
                                    _cell(f'{r.battery:.0f}%', bat_color), _cell(r.location),
                                    _cell(r.task_id or '-')]):
                 self.robot_table.setItem(i, j, c)
+
+        equip = list(getattr(s, 'equipment', []))
+        self.equip_table.setRowCount(len(equip))
+        for i, e in enumerate(equip):
+            text, color = EQUIP_STATE.get(e.state, (str(e.state), None))
+            detail = ' · '.join(x for x in (e.command, e.phase if e.state == EquipmentState.BUSY else e.message) if x)
+            for j, c in enumerate([_cell(e.label or e.equipment_id, bold=True), _cell(text, color, True),
+                                   _cell(e.position or '-'), _cell('적재' if e.holding else '-'),
+                                   _cell(detail or '-')]):
+                self.equip_table.setItem(i, j, c)
 
         sel = self.task_table.currentRow()
         tasks = list(reversed(s.tasks))

@@ -75,3 +75,19 @@ def test_workplace_parks_exist_and_unique():
             assert p not in seen, f'{p} 가 두 작업장에 있음'
             seen.add(p)
     assert (LOCS.get('scenario') or {}).get('after_deliver', 'return') in ('stay', 'return')
+
+
+def test_equipment_config():
+    from repair_common.config_loader import load_equipment
+    eq = load_equipment()['equipment']
+    lifts = {k for k, v in eq.items() if v['kind'] == 'lift'}
+    assert lifts, '리프트 없음'
+    for k, v in eq.items():
+        assert v['kind'] in ('lift', 'forklift', 'vehicle'), k
+        assert v.get('ops'), k
+        assert 'stop' not in v['ops'], f'{k}: stop 은 관제 공통 명령'
+        if v['kind'] == 'vehicle':
+            for op in ('enter', 'exit'):
+                assert set(v['ops'][op]) <= lifts, f'{k}.{op}: 리프트 이름만'
+        if v['kind'] == 'forklift':
+            assert v.get('home'), k
