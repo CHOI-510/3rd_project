@@ -135,7 +135,7 @@ GUI와 웹은 `/control/status`를 구독하고 `/work/request` 등 관제 서�
 ## 결정 사항 (12/11)
 
 - [x] **TF 규칙**: TF 토픽을 namespace 안으로 `/robotN/tf`, `/robotN/tf_static`. 프레임 이름엔 접두사 없음 (`map` · `odom` · `base_link` · `laser`). Nav2 bringup 의 `/tf → tf` remap 과 맞음
-- [x] **팔 (0.5차 ~ 1차)**: Isaac 이 팔 동작을 직접 실행, `pick_place_server` 는 액션 ↔ `/robotN/arm_cmd` · `arm_result` (std_msgs/String) 번역. 형식은 [인터페이스 문서](docs/INTERFACES.md). IK → `joint_command` 방식은 1차 이후 (지환)
+- [x] **팔 (0.5차 ~ 1차)**: Isaac 이 팔 동작을 직접 실행, `pick_place_server` 는 액션 ↔ `/robotN/arm_cmd` · `arm_result` (std_msgs/String) 번역. 형식은 [인터페이스 문서](docs/INTERFACES.md). IK → `joint_command` 방식은 1차 이후 (지환) → MoveIt 계획은 [로드맵](docs/ROADMAP.md#moveit--최종-목표-)
 - [x] **에셋 공유**: USD 는 git (12/12 변경 · 통합 장면 포함) · `.pt` 는 드라이브
 - [ ] 측위: AMCL 우선 → 시뮬에서 안 잡히면 Isaac 정답 위치로 `map → odom` 고정 (가상 측위) → 천장 카메라 + 태그는 확장 후보
 - [ ] 인식 재확인 단계 (pre-grasp 에서 한 번 더 Detect) — 비전 진짜 붙일 때
