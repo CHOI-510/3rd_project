@@ -1,0 +1,25 @@
+# 정비소 시스템 아키텍처
+
+`repair_bringup`이 PC별 ROS 프로세스를 실행한다. 소스 경로는 `~/3rd_project_ws/src/repair_project`이며 빌드 결과는 `~/3rd_project_ws/{build,install,log}`에 생긴다.
+
+| 실행 위치 | 담당 | 구성 |
+|---|---|---|
+| PC A · Isaac GPU | 상엽(환경·장비), 우현(주행), 지환(팔) | 별도 Isaac 런타임, 로봇별 MoveTo 및 PickPlace 서버, Nav2는 별도 준비 |
+| PC B · 관제 | 은정 | 관제, 프로세스 내부 SQLite, PyQt GUI, 선택 실행 rosbridge 및 정적 웹 |
+| PC C · 비전 | 지환 | 로봇 4대 공용 Detect 서버 하나 |
+| PC A/B/C 공통 | 은정 | generated interfaces, 공통 이름·설정, bringup launch |
+
+1. GUI·웹·CLI가 품목과 작업장을 관제에 요청한다. 관제는 가용 로봇과 재고를 확인하고 작업을 배정한다.
+2. 관제는 설정에 따라 장소를 예약하고 이동 → 감지 → 집기 → 트레이 배치를 수행한다. 운반 로봇은 복귀하고 작업은 `ASSISTING`에 들어간다.
+3. 작업자가 정비 완료 신호를 보내면 가용 로봇을 다시 배정해 폐부품 회수, 공구 반납 및 복귀를 진행한다. 관제는 처리 결과를 상태 토픽에 내보내고 DB에 기록한다.
+4. Isaac은 센서와 구동에 표준 ROS 메시지를 사용하는 구조다. Nav2와 팔·비전 서버가 시뮬레이터와 관제 사이를 연결한다. 실제 Isaac 스폰·브리지와 팔·비전 구현은 TODO다.
+
+## 저장소 경계
+
+관제의 `Inventory`, `TaskManager`, `EventLog`와 FSM이 작업과 운영 정책을 결정한다. `repair_database`는 같은 프로세스의 Python API로 저장·복원·집계를 담당한다. GUI와 웹은 ROS 상태·서비스를 이용하고, 브라우저는 rosbridge를 경유한다. [저장 구조](DATABASE.md) · [ROS 계약](INTERFACES.md)
+
+## 이동과 장비
+
+현재 기본 경로는 `reservations` 백엔드와 로봇별 `MoveTo`다. 향후 외부 `repair_rmf` 저장소의 nav graph·fleet adapter가 기존 MoveTo를 호출하도록 연결할 예정이다. `RmfBackend.go()`는 현재 오류를 기록하고 실패를 반환한다.
+
+차량, 지게차, 리프트는 standalone fake 장비 scaffold다. 1차 통합 launch에서는 기본 비활성이며 `robots.yaml`의 배정 대상에도 포함되지 않는다. [장비 통합 범위](EQUIPMENT.md)

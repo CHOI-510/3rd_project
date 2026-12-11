@@ -22,6 +22,9 @@ PICK_PLACE = 'pick_place'                # PickPlace.action        관제 → �
 ROBOT_POSE = 'amcl_pose'                 # PoseWithCovarianceStamped  주행 → 관제 (표준)
 NAV2_ACTION = 'navigate_to_pose'         # Nav2 표준 (move_to_server 만 사용)
 
+# ── 장비별 (namespace 상대 이름, optional)
+EQUIPMENT_TASK = 'equipment_task'        # EquipmentTask.action
+
 # ── Isaac 표준 토픽 (참고 · Isaac 쪽은 이 이름으로 OmniGraph 구성)
 ISAAC_CMD_VEL = 'cmd_vel'
 ISAAC_SCAN = 'scan'

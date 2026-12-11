@@ -1,48 +1,41 @@
-# 3rd_project · 정비소 어시스턴트 로봇
+# rokey10_b2_3rd_project · 정비소 어시스턴트 로봇
 
 Isaac Sim 디지털 트윈 정비소에서 모바일 매니퓰레이터 4대가 작업자에게 부품·공구를 가져다주고,
 정비가 끝나면 폐부품 회수와 공구 반납까지 하는 다중 로봇 시스템. (ROKEY 10기 B조 2팀 · 협동 3)
 
-## 구조
+## 구성 및 담당
 
-```text
-~/3rd_project_ws/                    # colcon 워크스페이스 (git 아님)
-├── build/ install/ log/             # 빌드 결과
-└── src/
-    └── repair_project/              # ← 이 레포 (GitHub: 3rd_project)
-        ├── CONTRIBUTING.md          # 브랜치 · 커밋 · PR 규칙
-        ├── docs/MERGE.md            # 통합 날 절차
-        ├── .github/                 # PR · 이슈 템플릿, CODEOWNERS
-        ├── test.sh                  # ./test.sh [--smoke]
-        ├── setup_env.sh             # source setup_env.sh a|b|c [local]
-        ├── fastdds_whitelist.xml    # 팀 공용 유선 whitelist (10.10.0.1~5 + 127.0.0.1)
-        ├── repair.repos             # 외부 레포 (나중에 repair_rmf → src/ 에 나란히)
-        ├── isaacpjt/repair_shop/    # Isaac Sim · isaac_python 3.11 · 상엽 (COLCON_IGNORE)
-        ├── repair_interfaces/       # msg · srv · action · 은정
-        ├── repair_common/           # names.py · locations / robots / inventory yaml · 은정
-        ├── repair_control/          # 관제 + DB(~/.ros/repair.db) · PC B · 은정
-        ├── repair_gui/              # 관리자 GUI (PyQt) · PC B · 은정
-        ├── repair_web/              # 작업자 웹 (태블릿 여러 대 · rosbridge) · PC B · 은정
-        ├── repair_navigation/       # MoveTo → Nav2 · PC A · 우현   (+ fake)
-        ├── repair_manipulator/      # PickPlace · PC A · 지환        (+ fake)
-        ├── repair_vision/           # Detect · PC C · 지환           (+ fake)
-        └── repair_bringup/          # PC별 launch · fake_all
-```
-
-## PC 배치
-
-| PC | 실행 | launch |
+| 파트 | 담당 · 실행 위치 | 역할 |
 |---|---|---|
-| A · Isaac GPU 노트북 | Isaac Sim, 로봇마다 move_to_server + pick_place_server (+ Nav2) | `pc_a.launch.py` |
-| B · 관제 노트북 | control_node(+DB), 관리자 GUI, 작업자 웹(`web:=true`) | `pc_b.launch.py` |
-| C · 비전 노트북 | detect_server 1개 (로봇 4대 공용) | `pc_c.launch.py` |
+| [repair_interfaces](repair_interfaces/README.md) | 은정 · PC A/B/C 공통 | ROS 메시지, 서비스, 액션 |
+| [repair_common](repair_common/README.md) | 은정 · PC A/B/C 공통 | 토픽 이름과 장소·로봇·품목 설정 |
+| [repair_control](repair_control/README.md) | 은정 · PC B | 배정, 재고 정책, 관제 FSM |
+| [repair_database](repair_database/README.md) | 은정 · PC B | 관제 프로세스의 SQLite 저장 및 리포트 |
+| [repair_gui](repair_gui/README.md) | 은정 · PC B | 관리자 PyQt 화면 |
+| [repair_web](repair_web/README.md) | 은정 · PC B / 태블릿 브라우저 | 작업자 웹과 rosbridge |
+| [repair_navigation](repair_navigation/README.md) | 우현 · PC A | MoveTo와 Nav2 어댑터 |
+| [repair_manipulator](repair_manipulator/README.md) | 지환 · PC A | PickPlace와 팔 제어 |
+| [repair_vision](repair_vision/README.md) | 지환 · PC C | 로봇 4대 공용 Detect |
+| [repair_equipment](repair_equipment/README.md) | 상엽 · PC A | 차량·지게차·리프트용 독립 fake Action |
+| [repair_bringup](repair_bringup/README.md) | 은정 · PC A/B/C | PC별 실행 및 fake 통합 launch |
+| [isaacpjt](isaacpjt/README.md) | 상엽 · PC A GPU | Isaac Sim 장면과 표준 ROS 2 브리지 |
 
-## 빠른 시작 — 노트북 한 대로 전체 흐름 확인 (Isaac 없이)
+PC A는 Isaac과 주행·팔을 맡고, PC B는 관제·DB·화면을 실행한다. PC C는 비전 서버를 실행한다.
+장비는 1차 통합에서 기본 비활성이고 standalone fake launch로만 켠다.
+Open-RMF는 외부 `repair_rmf` 저장소에서 연동할 예정이다.
+
+[아키텍처](docs/ARCHITECTURE.md) · [인터페이스](docs/INTERFACES.md) · [DB](docs/DATABASE.md) ·
+[장비](docs/EQUIPMENT.md) · [테스트](docs/TESTING.md) · [통합 절차](docs/MERGE.md)
+
+## 빠른 시작 — 노트북 한 대로 전체 흐름 확인
+
+Ubuntu 24.04와 ROS 2 Jazzy 환경에서 실행한다. 아래 명령으로 준비한 뒤 테스트할 때는 레포 디렉터리로 이동한다.
 
 ```bash
 mkdir -p ~/3rd_project_ws/src && cd ~/3rd_project_ws/src
-git clone https://github.com/<org>/3rd_project.git repair_project   # 폴더 이름은 repair_project 로 통일
-sudo apt install python3-pyqt5 python3-vcstool python3-pytest ros-jazzy-rosbridge-suite
+git clone https://github.com/CHOI-510/rokey10_b2_3rd_project.git repair_project   # 폴더 이름은 repair_project 로 통일
+sudo apt install python3-colcon-common-extensions python3-pyqt5 python3-pytest python3-yaml ros-jazzy-nav2-msgs ros-jazzy-rosbridge-server
+# 외부 저장소를 repair.repos로 가져올 때는 python3-vcstool도 설치
 source repair_project/setup_env.sh b local                              # 빌드는 ~/3rd_project_ws 에서 됨
 ros2 launch repair_bringup fake_all.launch.py
 ```
@@ -61,12 +54,17 @@ GUI 에서 부품A + 드라이버 체크 → 작업 요청 → 로봇 2대가 �
 
 웹 화면만 미리 보기 (ROS 없이): `cd repair_web/web && python3 -m http.server 8080` → `http://localhost:8080/?demo=1`
 
-### DB (SQLite · 관제 PC `~/.ros/repair.db`)
+### DB
 
-- 고정값(장소 · 로봇 · 품목 · 기준값)은 **yaml**, 바뀌는 값만 **DB**: 재고(재시작해도 유지) · 작업 이력 · 단계별 소요시간 · 알림
-- 처음 켜면 `inventory.yaml` 로 재고를 채운다. 초기화하려면 DB 파일을 지우면 된다
-- fake 실행은 `/tmp/repair_fake.db` 에 따로 기록 (실제 기록과 안 섞임)
-- 발표용 숫자: `ros2 run repair_control db_report` (성공률 · 평균 소요 · 실패 단계 · 최근 작업, `--csv 폴더` 로 내보내기)
+PC B의 관제가 `repair_database`의 Python API를 호출해 `~/.ros/repair.db`에 재고, 작업, 단계, 이벤트를 기록한다.
+DB 노드 없이 GUI와 웹은 관제의 서비스와 상태 토픽을 사용한다. fake 통합은 `/tmp/repair_fake.db`를 사용한다.
+
+```bash
+ros2 run repair_database db_report
+ros2 run repair_database db_report --db /tmp/repair_fake.db --csv /tmp/repair-report
+```
+
+기존 `ros2 run repair_control db_report`도 동작한다. 데이터 초기화와 통계 정의는 [DB 문서](docs/DATABASE.md)를 참고한다.
 
 ### CLI (GUI 없이)
 
@@ -77,7 +75,7 @@ ros2 run repair_control cli request part_A --robots robot3   # 로봇 지정
 ros2 run repair_control cli done T001                 # 정비 완료
 ros2 run repair_control cli cancel T001               # 작업 취소
 ros2 run repair_control cli summon robot3 lift_1_wait   # 소환
-ros2 run repair_control cli estop on | off
+ros2 run repair_control cli estop on                  # 해제는 estop off
 ros2 run repair_control cli stock part_A 3            # 재고 +3
 ros2 run repair_control cli smoke                     # 한 사이클 자동 확인
 ```
@@ -85,7 +83,8 @@ ros2 run repair_control cli smoke                     # 한 사이클 자동 확
 ## 테스트
 
 ```bash
-./test.sh            # 단위 테스트 — 관제 로직(배정 · 시나리오 · 실패 · 비상정지) + yaml 일관성. 빌드 전에도 됨
+cd ~/3rd_project_ws/src/repair_project
+./test.sh            # 단위 테스트 — 관제 로직(배정 · 시나리오 · 실패 · 비상정지), SQLite, YAML 일관성. 빌드 전에도 됨
 ./test.sh --smoke    # + fake 전체를 GUI 없이 띄워 요청 → 정비 완료 → SUCCESS 까지 (source setup_env.sh b local 먼저)
 ```
 
@@ -95,19 +94,9 @@ ros2 run repair_control cli smoke                     # 한 사이클 자동 확
 
 ## 인터페이스
 
-| 이름 | 종류 | 방향 |
-|---|---|---|
-| `/work/request` | WorkRequest.srv (품목, 작업장, 지정 로봇) | GUI → 관제 |
-| `/work/done` | WorkDone.srv | GUI → 관제 |
-| `/work/cancel` | TaskCancel.srv | GUI → 관제 |
-| `/robot/summon` | Summon.srv | GUI → 관제 |
-| `/inventory/adjust` | InventoryAdjust.srv | GUI → 관제 |
-| `/control/estop` | std_srvs/SetBool | GUI → 관제 |
-| `/control/status` | SystemStatus.msg (로봇 · 작업 · 장소 · 재고) | 관제 → GUI |
-| `/robotN/move_to` | MoveTo.action | 관제 → 주행 |
-| `/robotN/pick_place` | PickPlace.action | 관제 → 팔 |
-| `/vision/detect` | Detect.srv | 관제 → 비전 |
-| `/robotN/amcl_pose` | PoseWithCovarianceStamped | 주행 → 관제 |
+GUI와 웹은 `/control/status`를 구독하고 `/work/request` 등 관제 서비스를 호출한다.
+관제는 `/robotN/move_to`, `/robotN/pick_place`, `/vision/detect`를 사용한다.
+요청·응답 필드, namespace, Isaac 표준 토픽은 [인터페이스 문서](docs/INTERFACES.md)를 참고한다.
 
 ## 협업 규칙 (요약 · 전체는 [CONTRIBUTING.md](CONTRIBUTING.md))
 
@@ -128,10 +117,10 @@ ros2 run repair_control cli smoke                     # 한 사이클 자동 확
 
 ## 각자 할 일 (fake → 진짜로 교체)
 
-- **상엽**: `isaacpjt/` 환경 · 스폰 · 로봇별 OmniGraph. `locations.yaml` 좌표 채우기
+- **상엽**: `isaacpjt/` 환경 · 스폰 · 로봇별 OmniGraph. 우현과 `locations.yaml` 좌표 맞추기. 장비는 standalone으로 검증
 - **우현**: `move_to_server.py` 정차 보정, Nav2 multi-robot launch (`robot.launch.py` TODO), 맵
 - **지환**: `pick_place_server.py` (IK → joint_command), `detect_server.py` (스냅샷 RGB-D → YOLO → base_link 좌표)
-- **은정**: 관제 시나리오 · GUI 디자인 · 인터페이스 관리
+- **은정**: 관제 시나리오 · DB · GUI/웹 · 인터페이스 및 통합 launch 관리
 
 ## 금요일에 정할 것
 
@@ -143,12 +132,11 @@ ros2 run repair_control cli smoke                     # 한 사이클 자동 확
 
 ## Open-RMF
 
-메인 레포는 건드리지 않고 별도 레포 `repair_rmf` 로 만든다 (nav graph · fleet adapter).
-관제는 이동을 `node.mover.go(로봇, 장소)` 하나로만 부르므로 파라미터로 갈아끼운다.
+별도 저장소 `repair_rmf`에 nav graph와 fleet adapter를 둘 예정이다.
+관제는 `node.mover.go(로봇, 장소)`를 통해 이동한다. 현재 실행 가능한 백엔드는 `reservations`이며, `rmf`를 선택하면 오류를 기록하고 이동에 실패한다.
 
 ```bash
 ros2 run repair_control control_node --ros-args -p move_backend:=reservations   # 기본: 관제가 장소 예약
-ros2 run repair_control control_node --ros-args -p move_backend:=rmf            # RMF 교통 정리 (구현 예정)
 ```
 
 - fleet adapter 는 기존 `/robotN/move_to` 를 그대로 부른다 → 주행 코드 변경 없음

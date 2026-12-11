@@ -3,7 +3,7 @@ from fakes import FakeNode, wait_until
 from repair_interfaces.msg import TaskState
 
 from repair_common.config_loader import load_inventory
-from repair_control.db import RepairDB
+from repair_database.db import RepairDB
 from repair_control.events import EventLog
 from repair_control.scenario_fsm import ScenarioRunner
 
@@ -21,18 +21,6 @@ def run_cycle(node, items):
     task.done_event.set()
     assert wait_until(lambda: task.state in (TaskState.SUCCESS, TaskState.FAILED, TaskState.CANCELED))
     return task
-
-
-def test_inventory_survives_restart(tmp_path):
-    path = str(tmp_path / 'repair.db')
-    db = RepairDB(path)
-    cfg = db.load_inventory(load_inventory())
-    assert cfg['inventory']['part_A']['count'] == 5               # 처음엔 yaml 값
-    db.save_inventory('part_A', 3)
-    db.close()
-
-    db2 = RepairDB(path)                                          # 관제 재시작
-    assert db2.load_inventory(load_inventory())['inventory']['part_A']['count'] == 3
 
 
 def test_task_numbers_continue_after_restart(tmp_path):

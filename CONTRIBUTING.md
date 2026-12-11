@@ -38,14 +38,16 @@
 | `interfaces` | repair_interfaces |
 | `common` | repair_common (names.py · yaml) |
 | `control` | repair_control |
+| `database` | repair_database (SQLite · db_report) |
 | `gui` | repair_gui (관리자 PyQt) |
 | `web` | repair_web (작업자 웹) |
 | `nav` | repair_navigation |
 | `manip` | repair_manipulator |
 | `vision` | repair_vision |
 | `bringup` | repair_bringup |
+| `equipment` | repair_equipment (차량 · 지게차 · 리프트, 2차 후보) |
 | `isaac` | isaacpjt |
-| `repo` | README · 규칙 · 스크립트 등 레포 전체 |
+| `repo` | README · docs/ · 규칙 · 스크립트 등 레포 전체 |
 
 ```
 feat(control): 작업 요청 시 로봇 자동 배정
@@ -62,6 +64,11 @@ docs(repo): PC별 실행 순서 추가
 - 리뷰어 1명 이상 승인 후 머지. 머지는 PR 을 연 사람이 한다.
 - **`repair_interfaces` 를 바꾸는 PR 은 은정 리뷰 필수 + 머지 후 단톡 공지.**
   세 PC 가 같은 버전이어야 통신되므로 머지되면 모두 pull → 다시 빌드.
+
+## 새 패키지를 추가할 때
+
+PR 하나에 같이 넣는다: 패키지 README (담당 · PC · 실행 · 완료 기준), 루트 README 의 「구성 및 담당」 표 한 줄,
+이 문서의 scope 표 한 줄, `.github/CODEOWNERS` 한 줄, `test.sh` 에 테스트 폴더가 있으면 경로 추가.
 
 ## 이슈
 

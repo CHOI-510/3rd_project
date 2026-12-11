@@ -1,11 +1,24 @@
 # 경로별 리뷰 담당 · 해당 경로를 바꾸는 PR 에 자동으로 리뷰 요청이 간다
-# 아래 <...> 를 각자 GitHub 아이디로 바꾸고 줄 앞의 # 을 지우면 동작한다.
+# 은정(CHOI-510)은 채워 두었다. 나머지는 <...> 를 GitHub 아이디로 바꾸고 줄 앞의 # 을 지우면 동작한다.
+# 아래쪽 규칙이 위쪽보다 우선한다.
 
-# /repair_interfaces/     @<은정>
-# /repair_common/         @<은정>
-# /repair_control/        @<은정>
-# /repair_gui/            @<은정>
+# 레포 전체 · 규칙 · 문서
+*                         @CHOI-510
+/.github/                 @CHOI-510
+/docs/                    @CHOI-510
+
+# 은정 · 공통 · 관제 · 화면 · DB
+/repair_interfaces/       @CHOI-510
+/repair_common/           @CHOI-510
+/repair_control/          @CHOI-510
+/repair_database/         @CHOI-510
+/repair_gui/              @CHOI-510
+/repair_web/              @CHOI-510
+/repair_bringup/          @CHOI-510
+
+# 팀원 (아이디 받으면 # 지우기)
 # /repair_navigation/     @<우현>
 # /repair_manipulator/    @<지환>
 # /repair_vision/         @<지환>
+# /repair_equipment/      @<상엽>
 # /isaacpjt/              @<상엽>
