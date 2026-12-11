@@ -21,6 +21,8 @@ MOVE_TO = 'move_to'                      # MoveTo.action           관제 → �
 PICK_PLACE = 'pick_place'                # PickPlace.action        관제 → 팔
 ROBOT_POSE = 'amcl_pose'                 # PoseWithCovarianceStamped  주행 → 관제 (표준)
 NAV2_ACTION = 'navigate_to_pose'         # Nav2 표준 (move_to_server 만 사용)
+ARM_CMD = 'arm_cmd'                      # std_msgs/String     팔 서버 → Isaac  "<id> pick <item>" | "<id> place <preset>"
+ARM_RESULT = 'arm_result'                # std_msgs/String     Isaac → 팔 서버  "<id> ok" | "<id> fail <이유>"
 
 # ── 장비별 (namespace 상대 이름, optional)
 EQUIPMENT_TASK = 'equipment_task'        # EquipmentTask.action
@@ -47,5 +49,9 @@ def ns(robot_id: str, name: str) -> str:
 
 
 def base_frame(robot_id: str) -> str:
-    """Detect 결과 pose 의 frame_id (TF 규칙 확정 후 필요하면 여기만 수정)."""
+    """Detect 결과 pose 의 frame_id.
+
+    TF 규칙(12/11 확정): TF 토픽은 /robotN/tf, 프레임 이름엔 접두사 없음(base_link).
+    여기 값은 '어느 로봇 기준인지' 표시용 — 비전 진짜 구현 때 TF 조회는 /robotN/tf 의 base_link 로 한다.
+    """
     return f'{robot_id}/base_link'

@@ -117,18 +117,31 @@ GUI와 웹은 `/control/status`를 구독하고 `/work/request` 등 관제 서�
 
 ## 각자 할 일 (fake → 진짜로 교체)
 
-- **상엽**: `isaacpjt/` 환경 · 스폰 · 로봇별 OmniGraph. 우현과 `locations.yaml` 좌표 맞추기. 장비는 standalone으로 검증
+- **상엽**: `isaacpjt/` 환경 · 스폰 · 로봇별 OmniGraph · 팔 동작(`arm_link.py`). 우현과 `locations.yaml` 좌표 맞추기. 장비는 standalone으로 검증
 - **우현**: `move_to_server.py` 정차 보정, Nav2 multi-robot launch (`robot.launch.py` TODO), 맵
-- **지환**: `pick_place_server.py` (IK → joint_command), `detect_server.py` (스냅샷 RGB-D → YOLO → base_link 좌표)
+- **지환**: `detect_server.py` (스냅샷 RGB-D → YOLO → base_link 좌표), 1차 이후 `pick_place_server.py` 를 IK → joint_command 방식으로
 - **은정**: 관제 시나리오 · DB · GUI/웹 · 인터페이스 및 통합 launch 관리
 
-## 금요일에 정할 것
+## 결정 사항 (12/11)
 
-- [ ] TF 규칙: `/robotN/tf` remap vs frame prefix (`robot1/base_link`)
-- [ ] IK 방식: MoveIt2 vs 파이썬 IK
-- [ ] 인식 재확인 단계(pre-grasp 에서 한 번 더 Detect) 넣을지
-- [ ] 에셋 공유 방식: Git LFS vs 드라이브
-- [ ] 카메라 on-demand 발행이 Isaac 에서 되는지 (안 되면 저주기 상시 발행)
+- [x] **TF 규칙**: TF 토픽을 namespace 안으로 `/robotN/tf`, `/robotN/tf_static`. 프레임 이름엔 접두사 없음 (`map` · `odom` · `base_link` · `laser`). Nav2 bringup 의 `/tf → tf` remap 과 맞음
+- [x] **팔 (0.5차 ~ 1차)**: Isaac 이 팔 동작을 직접 실행, `pick_place_server` 는 액션 ↔ `/robotN/arm_cmd` · `arm_result` (std_msgs/String) 번역. 형식은 [인터페이스 문서](docs/INTERFACES.md). IK → `joint_command` 방식은 1차 이후 (지환)
+- [x] **에셋 공유**: 드라이브 (git 에 USD · .pt 안 올림)
+- [ ] 측위: AMCL 우선 → 시뮬에서 안 잡히면 Isaac 정답 위치로 `map → odom` 고정 (가상 측위) → 천장 카메라 + 태그는 확장 후보
+- [ ] 인식 재확인 단계 (pre-grasp 에서 한 번 더 Detect) — 비전 진짜 붙일 때
+- [ ] 카메라 on-demand 발행 가능 여부 (안 되면 저주기 상시 발행)
+
+## ROS_DOMAIN_ID (팀 배정 136 ~ 142)
+
+| 용도 | ID |
+|---|---|
+| 통합 · 기본값 (`setup_env.sh`) | 136 |
+| 상엽 GPU 단독 | 137 |
+| 우현 GPU 단독 | 138 |
+| 상엽 개인 · 우현 개인 | 139 · 140 |
+| 은정 개인 · 지환 개인 | 141 · 142 |
+
+단독 테스트는 `source setup_env.sh a` 뒤 `export ROS_DOMAIN_ID=<ID>` (Isaac 터미널도 같은 값). 같은 네트워크에서 같은 ID 로 robot1 을 각자 띄우면 토픽이 섞인다.
 
 ## Open-RMF
 
