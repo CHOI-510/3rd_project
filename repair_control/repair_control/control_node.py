@@ -186,6 +186,9 @@ class ControlNode(Node):
             if not (r.available() or (r.task_id == '' and r.state == RobotState.FAILED)):
                 res.accepted, res.message = False, f'{r.id} 작업 중 · 소환 불가'
                 return res
+            if not r.arm_safe:
+                self.events.warn('팔 상태 확인 필요였던 로봇을 작업자가 소환 → 확인한 것으로 처리', robot_id=r.id)
+                r.arm_safe = True        # 작업자가 장면을 보고 소환 = 팔이 접혀 있음을 확인한 것
             r.state = RobotState.MOVING
         SummonRunner(self, r, req.location).start()
         res.accepted, res.message = True, f'{r.id} → {req.location}'

@@ -63,6 +63,9 @@ class RobotHandle:
         self._goal_lock = threading.Lock()
         self._cancel_pending = False      # goal 수락 전에 들어온 취소 · 비상정지 (핸들 받는 즉시 전달)
         self._sending = False             # _run 진행 중일 때만 취소를 기억 (쉬는 로봇의 다음 이동을 막지 않게)
+        self.guard = None                 # 시나리오가 넣는 '지금 멈춰야 하나' 확인 (작업 취소 · 비상정지)
+        self.arm_safe = True              # 마지막 팔 동작 뒤 팔이 접혀 있다고 확인됐는지 (아니면 주행 금지)
+        self.last_message = ''
         self._pre_estop = None
 
     # ── 상태
@@ -86,6 +89,9 @@ class RobotHandle:
 
     # ── 명령 (블로킹)
     def move_to(self, location: str, timeout: float = 300.0) -> bool:
+        if not self.arm_safe:                            # 팔이 펴진 채일 수 있음 → 주행 거부 (작업자 확인 후 소환으로 해제)
+            self.node.events.error(f'{location} 이동 거부 · 팔 상태 확인 필요', robot_id=self.id)
+            return False
         x, y, yaw = location_xyyaw(self.locs, location)
         goal = MoveTo.Goal()
         goal.x, goal.y, goal.yaw = x, y, yaw
@@ -103,7 +109,7 @@ class RobotHandle:
         goal.item = item
         goal.pose = pose
         self.state = RobotState.PICKING
-        return self._run(self._pp, self._pp_name, goal, timeout)
+        return self._arm(goal, timeout)
 
     def place(self, item: str, preset: str, timeout: float = 120.0) -> bool:
         goal = PickPlace.Goal()
@@ -111,7 +117,16 @@ class RobotHandle:
         goal.item = item
         goal.preset = preset
         self.state = RobotState.PLACING
-        return self._run(self._pp, self._pp_name, goal, timeout)
+        return self._arm(goal, timeout)
+
+    UNSAFE_ARM = ('stop_unconfirmed', 'stop_home_failed', 'timeout', 'no_result')
+
+    def _arm(self, goal, timeout) -> bool:
+        ok = self._run(self._pp, self._pp_name, goal, timeout)
+        self.arm_safe = ok or self.last_message not in self.UNSAFE_ARM
+        if not self.arm_safe:
+            self.node.events.error(f'팔 상태 확인 필요 ({self.last_message}) · 주행 안 함', robot_id=self.id)
+        return ok
 
     def cancel(self):
         with self._goal_lock:
@@ -135,6 +150,14 @@ class RobotHandle:
         log = self.node.events
         with self._goal_lock:
             self._sending, self._cancel_pending = True, False
+        self.last_message = 'not_sent'
+        # 위 줄 '전에' 들어온 취소 · 비상정지는 cancel() 이 무시했으므로 여기서 직접 확인.
+        # (관제는 취소 플래그 · estop 을 먼저 세우고 cancel() 을 부른다 → 둘 중 하나에서 반드시 잡힘)
+        guard = self.guard
+        if getattr(self.node, 'estop', False) or (guard is not None and guard()):
+            with self._goal_lock:
+                self._sending = self._cancel_pending = False
+            return False
         try:
             if not client.wait_for_server(timeout_sec=3.0):
                 log.error(f'{name} 서버 없음', robot_id=self.id)
@@ -157,7 +180,9 @@ class RobotHandle:
             if res is None:
                 log.error(f'{name} 시간 초과 ({timeout:.0f}s) → 취소', robot_id=self.id)
                 gh.cancel_goal_async()
+                self.last_message = 'no_result'
                 return False
+            self.last_message = getattr(res.result, 'message', '') or ''
             return bool(res.result.success) and not pending
         finally:
             with self._goal_lock:

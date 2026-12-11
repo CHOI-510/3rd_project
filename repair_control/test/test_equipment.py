@@ -376,3 +376,58 @@ def test_goal_accepted_after_timeout_is_cancelled(monkeypatch):
     assert not late.gh.cancelled
     late.arrive()
     assert late.gh.cancelled                             # 늦게 온 goal 도 바로 취소
+
+
+def test_stop_during_command_accept_is_not_lost(monkeypatch):
+    """리뷰 4차: BUSY 표시 직후 · 취소 받을 준비(begin) 전에 들어온 stop 이 유실되던 틈."""
+    class Slow:
+        def __init__(self, *a, **k):
+            self.gh = None
+
+        def send_goal_async(self, goal, feedback_callback=None):
+            class GH:
+                accepted, cancelled = True, False
+
+                def cancel_goal_async(s):
+                    s.cancelled = True
+
+                def get_result_async(s):
+                    class F:
+                        def done(f):
+                            return True
+
+                        def result(f):
+                            import types as t
+                            return t.SimpleNamespace(result=t.SimpleNamespace(
+                                success=not s.cancelled, message='ok' if not s.cancelled else 'stopped'))
+                    return F()
+            self.gh = GH()
+            at = time.monotonic() + 0.3                  # 수락이 늦게 옴 → stop 이 반드시 명령 진행 중에 도착
+
+            class F:
+                def done(f):
+                    return time.monotonic() >= at
+
+                def result(f):
+                    return self.gh
+            return F()
+
+        def server_is_ready(self):
+            return True
+    c = _client_with(monkeypatch, Slow)
+    orig_begin = c.begin
+
+    def slow_begin():
+        time.sleep(0.2)                                  # 이 틈에 stop 이 들어오게
+        orig_begin()
+    c.begin = slow_begin
+    node = Node()
+    m = EquipmentManager(node, load_equipment(), lambda eid: c if eid == 'lift_1' else FakeClient(), BAYS)
+    holder = {}
+    th = threading.Thread(target=lambda: holder.update(r=m.command('lift_1', 'raise')))
+    th.start()
+    time.sleep(0.05)
+    assert m.command('lift_1', 'stop')[0]                # 접수 도중 정지
+    th.join(2)
+    assert wait_until(lambda: m.items['lift_1'].state != EquipmentState.BUSY)
+    assert c.client.gh.cancelled and m.items['lift_1'].state == EquipmentState.FAILED

@@ -8,4 +8,5 @@ geometry_msgs/PoseStamped pose   # PICK: Detect 결과 그대로
 string preset                    # PLACE: 놓기 자세 이름 ("tray", "bin", "rack")
 ---
 bool success
+string message                   # 실패 · 취소 이유. 취소면 "stopped"(접기까지 확인) · "stop_unconfirmed" · "stop_home_failed"
 ---

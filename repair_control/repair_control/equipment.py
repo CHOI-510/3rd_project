@@ -114,9 +114,10 @@ class EquipmentManager:
         if e is None:
             return False, f'없는 장비: {eid}'
         if op == STOP:
-            if not e.busy():
-                return False, f'{e.label}: 진행 중인 명령 없음'
-            e.client.cancel()
+            with self.lock:              # 접수(BUSY 표시 + begin)와 같은 잠금 → 접수 도중 들어온 정지도 이 명령에 걸림
+                if not e.busy():
+                    return False, f'{e.label}: 진행 중인 명령 없음'
+                e.client.cancel()
             return True, f'{e.label} 정지 요청'
         if op not in e.ops:
             return False, f'{e.label}: 할 수 없는 명령 {op} (가능: {", ".join(e.ops)})'
@@ -228,9 +229,9 @@ class EquipmentManager:
         """node.estop 을 True 로 바꾼 '뒤' 부른다. 잠금 안에서 모으므로 접수 중이던 명령도
         (접수가 끝났으면) 여기서 잡히고, (아직이면) 접수 쪽 재확인에서 거절된다."""
         with self.lock:
-            busy = [e for e in self.items.values() if e.busy()]
-        for e in busy:
-            e.client.cancel()
+            for e in self.items.values():
+                if e.busy():
+                    e.client.cancel()
 
 
 class EquipmentClient:

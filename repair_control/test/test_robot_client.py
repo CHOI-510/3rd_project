@@ -92,3 +92,35 @@ def test_late_accept_is_cancelled(robot):
     assert ok is False and robot._move.fut.cbs           # 포기하면서 늦은 수락 취소 콜백 등록
     robot._move.fut.cbs[0](robot._move.fut)
     assert robot._move.gh.cancelled
+
+
+def test_cancel_or_estop_just_before_send_is_not_lost(robot):
+    """리뷰 4차에서 같이 찾은 틈: 작업 취소 · 비상정지가 단계 시작 직전에 들어오면 cancel() 은 무시하므로 _run 이 직접 확인."""
+    sent = []
+    orig = robot._move.send_goal_async
+    robot._move.send_goal_async = lambda g: (sent.append(g), orig(g))[1]
+    robot.guard = lambda: True                           # 작업 취소됨
+    assert robot.move_to('stock') is False and sent == []
+    robot.guard = None
+    robot.node.estop = True                              # 비상정지
+    assert robot.move_to('stock') is False and sent == []
+    robot.node.estop = False
+    assert robot.move_to('stock') is True and len(sent) == 1
+
+
+def test_arm_not_confirmed_folded_blocks_driving(robot, monkeypatch):
+    """리뷰 4차: 취소 뒤 팔 접기에 실패했는데 stopped 로 끝나 펴진 팔로 주행하던 문제."""
+    from repair_control import clients
+    monkeypatch.setattr(clients, 'PickPlace', types.SimpleNamespace(Goal=type('G', (), {'PICK': 0, 'PLACE': 1})))
+
+    def result(msg):
+        gh = GH()
+        gh.get_result_async = lambda: Fut(types.SimpleNamespace(
+            result=types.SimpleNamespace(success=False, message=msg)), 0.0)
+        return gh
+    robot._pp.send_goal_async = lambda g: Fut(result('stop_home_failed'), 0.0)
+    assert robot.place('driver', 'tray') is False
+    assert robot.arm_safe is False and robot.move_to('stock') is False      # 펴진 팔로 주행 금지
+    robot.arm_safe = True                                                   # 작업자 확인(소환) 후
+    robot._pp.send_goal_async = lambda g: Fut(result('stopped'), 0.0)
+    assert robot.place('driver', 'tray') is False and robot.arm_safe is True   # 접힘까지 확인된 정지는 주행 가능

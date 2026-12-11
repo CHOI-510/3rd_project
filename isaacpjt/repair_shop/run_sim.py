@@ -46,7 +46,7 @@ class RobotArm:
     잡은 공구는 동작이 없는 동안(주행 중)에도 매 프레임 그리퍼를 따라간다.
     """
 
-    HOME_TIMEOUT = 20.0
+    HOME_TIMEOUT = 20.0                   # pick_place_server 의 stop_timeout(25 s) 보다 짧게 유지
 
     def __init__(self, world, rcfg, cfg):
         self.link = ArmLink(rcfg['name'])
@@ -87,7 +87,10 @@ class RobotArm:
                 self._busy()
                 return
             if r != 'done':
-                print(f'[run_sim] {self.rcfg["name"]} 팔 접기 {r} (timeout 또는 fail) → 그대로 진행', flush=True)
+                print(f'[run_sim] {self.rcfg["name"]} 팔 접기 {r} (timeout 또는 fail)', flush=True)
+                if self.pending and self.pending[2] == 'stopped':
+                    # 정지 요청은 '접힌 것까지' 확인돼야 stopped. 못 접었으면 주행하면 안 되므로 따로 알림
+                    self.pending = (self.pending[0], False, 'stop_home_failed')
             self.homing = False
             if self.pending:
                 self.link.reply(*self.pending)

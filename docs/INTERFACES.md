@@ -12,7 +12,7 @@
 | `/control/estop` | std_srvs/SetBool | GUI·웹·CLI → 관제 / 정지 설정 → 결과, 메시지 |
 | `/control/status` | SystemStatus | 관제 → GUI·웹·CLI / 로봇, 작업, 장소, 재고, 이벤트 및 정지 상태 |
 | `/robotN/move_to` | MoveTo | 관제 → 주행 / map 기준 x·y(m), yaw(rad) → success |
-| `/robotN/pick_place` | PickPlace | 관제 → 팔 / PICK=0(품목, PoseStamped), PLACE=1(품목, preset) → success |
+| `/robotN/pick_place` | PickPlace | 관제 → 팔 / PICK=0(품목, PoseStamped), PLACE=1(품목, preset) → success, message (취소면 `stopped` = 접힘까지 확인 · `stop_unconfirmed` · `stop_home_failed`) |
 | `/vision/detect` | Detect | 관제 → 비전 / 로봇 ID, 품목 → success, `robotN/base_link` 기준 PoseStamped |
 | `/robotN/amcl_pose` | PoseWithCovarianceStamped | 주행 → 관제 상태판 |
 | `/equipment/command` | EquipmentCommand | GUI·CLI → 관제 / 장비 ID, operation(`stop` 포함), target → 수락, 메시지 |

@@ -102,6 +102,7 @@ ros2 run repair_control cli status
 - **Isaac 을 재시작하면 robot.launch · 관제도 재시작** (시뮬 시간이 초기화됨).
 - `arm_cmd` 를 손으로 보낼 땐 `t-1 pick driver` 처럼 관제(`<세션>-<번호>`)와 안 겹치는 id. 같은 id 는 Isaac 이 한 번만 실행.
 - `initialpose` 는 로봇이 충전소에 있지 않을 때만.
+- 취소 · 비상정지 뒤 팔이 **접힌 게 확인 안 되면** 그 로봇은 FAILED 로 멈추고 주행하지 않는다 (알림 "팔 상태 확인 필요"). Isaac 화면에서 팔을 확인한 뒤 GUI 에서 **소환**하면 해제된다.
 - 통합 시험 기록을 따로 두려면 `pc_b.launch.py db_path:=/tmp/repair_integration.db`.
 - 막힌 지점 · 원인 · 해결은 이슈로 (라벨 `fix`) → 발표 트러블슈팅 자료.
 

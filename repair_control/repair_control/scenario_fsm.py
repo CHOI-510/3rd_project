@@ -160,6 +160,7 @@ class ScenarioRunner:
     def _run_robot(self, robot, item, steps, deliver, keep, results):
         """keep: 성공하면 작업에 붙잡아 둔다 (작업장 대기 칸 · task_id 유지)."""
         picked = False
+        robot.guard = self.task.cancel_event.is_set       # 단계 시작 직전 취소도 잡게 (clients._run)
         try:
             for s in steps:
                 self._exec(robot, s)
@@ -168,6 +169,7 @@ class ScenarioRunner:
             results[robot.id] = True
         except Cancelled:
             results[robot.id] = False
+            robot.guard = None                             # 취소 뒤 복귀 이동은 막지 않게
             self._go_home(robot, '취소')
         except Aborted as e:
             results[robot.id] = False
@@ -181,6 +183,7 @@ class ScenarioRunner:
                 self.node.inventory.put(item)          # 출고 되돌리기
             if not (keep and results.get(robot.id)) or robot.id in self._unparked:
                 robot.task_id = ''
+            robot.guard = None
 
     def _go_home(self, robot, why):
         self.task.step = f'{robot.label}: {why} → 충전소 복귀'
