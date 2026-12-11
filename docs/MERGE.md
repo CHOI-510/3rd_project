@@ -2,6 +2,8 @@
 
 ## ★ 1차 (12/14 월 오전) · 지금 목표
 
+처음 세팅 · 실행 방법은 [SETUP.md](SETUP.md).
+
 **시나리오** (관제 설계도 그대로): 로봇 4대 충전소 spawn → GUI 에서 lift_1 에 **부품A + 드라이버** 요청 →
 배터리 순 2대 출동 (robot1 · robot2) → 각자 stock / tool_rack 에서 **인식 → 실제 파지** → lift_1_tray 에 놓기 → **작업장 옆 대기 칸에서 WAITING** (동기화 ①) →
 작업 ASSISTING → GUI 정비 완료 → **같은 2대**가 트레이에서 폐부품 · 드라이버 회수 → waste · tool_rack 에 놓기 → 충전소 복귀 (동기화 ②) → SUCCESS.
@@ -54,6 +56,8 @@ ros2 run repair_control cli request driver --robots robot1             # 또는 
 - Isaac 재시작 = 2 ~ 4 도 재시작 (시뮬 시간 · `arm_cmd` 번호 초기화). `arm_cmd` 수동 발행은 `901 pick driver` 처럼 큰 번호.
 
 ---
+
+## 2차 이후 · 전체 그림은 [ROADMAP.md](ROADMAP.md) (비전 3종 · MoveIt · RMF · 협동 · 판단 포함)
 
 ## 2차 준비 (12/15 ~) · 관제 쪽은 미리 해 둠
 

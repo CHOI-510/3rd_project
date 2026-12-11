@@ -31,3 +31,7 @@ ros2 run repair_control cli done T001  # 실제 반환된 작업 ID 사용
 - [ ] 완료 기준: `./test.sh --smoke` + 통합 장면 2대 동시 시나리오 · GUI 와 웹 상태 일치
 
 실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)
+
+## 1차 이후
+
+장비 · 정비구역 연동(완료) → 입고 → 정비 → 출고 한 흐름 · 페어 작업(협동 A) · 관제 비전 알림 · `move_backend:=rmf`. [로드맵](../docs/ROADMAP.md)

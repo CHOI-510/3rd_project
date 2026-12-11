@@ -32,3 +32,7 @@ ros2 topic pub --once /robot1/arm_result std_msgs/String '{data: "1 ok"}'
 - [ ] 완료 기준: 집 PC 에서 robot1 진짜 주행 + 진짜 팔 + 진짜 비전 + 관제로 `driver` → `part_A` 한 사이클 SUCCESS
 
 실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)
+
+## 1차 이후 · MoveIt · 강화학습 · 협동
+
+[로드맵 「팔」](../docs/ROADMAP.md#팔--moveit--강화학습--협동): [mobile_manipulator_set](https://github.com/CHOI-510/mobile_manipulator_set) 의 MoveIt 설정(같은 로봇)을 `topic_based_ros2_control` 로 Isaac 에 연결 → `pick_place_server.py` 의 `_send()` 자리만 MoveIt 호출로 교체. robot1 먼저.

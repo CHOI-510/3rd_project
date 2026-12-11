@@ -24,8 +24,10 @@ PC A는 Isaac과 주행·팔을 맡고, PC B는 관제·DB·화면을 실행한�
 장비(리프트 1 · 2 · 지게차 · 차량)는 관리자 GUI · CLI 에서 수동 조작한다. 1차 통합에서는 켜고 싶은 장비만 부분 실행 ([장비](docs/EQUIPMENT.md)).
 Open-RMF는 외부 `repair_rmf` 저장소에서 연동할 예정이다.
 
+**처음이면 [환경 세팅 · 실행](docs/SETUP.md) → 내 할 일은 [MERGE.md 「1차」](docs/MERGE.md) → 큰 그림은 [로드맵](docs/ROADMAP.md).**
+
 [아키텍처](docs/ARCHITECTURE.md) · [인터페이스](docs/INTERFACES.md) · [DB](docs/DATABASE.md) ·
-[장비](docs/EQUIPMENT.md) · [테스트](docs/TESTING.md) · [통합 절차](docs/MERGE.md)
+[장비](docs/EQUIPMENT.md) · [테스트](docs/TESTING.md) · [통합 절차](docs/MERGE.md) · [로드맵](docs/ROADMAP.md)
 
 ## 빠른 시작 — 노트북 한 대로 전체 흐름 확인
 
@@ -153,7 +155,7 @@ GUI와 웹은 `/control/status`를 구독하고 `/work/request` 등 관제 서�
 
 ## Open-RMF
 
-별도 저장소 `repair_rmf`에 nav graph와 fleet adapter를 둘 예정이다.
+별도 저장소 `repair_rmf`에 nav graph와 fleet adapter를 둘 예정이다. 기반 데모는 [OpenRMF_Jazzy_Demo](https://github.com/CHOI-510/OpenRMF_Jazzy_Demo) · 연결 계획과 DDS 차이는 [로드맵](docs/ROADMAP.md#관제--open-rmf---확장).
 관제는 `node.mover.go(로봇, 장소)`를 통해 이동한다. 현재 실행 가능한 백엔드는 `reservations`이며, `rmf`를 선택하면 오류를 기록하고 이동에 실패한다.
 
 ```bash

@@ -19,3 +19,7 @@ fake는 고정 좌표를 제공한다. real은 서비스까지만 열고 실패�
 - [ ] 완료 기준: 4대 중 아무 로봇 ID 로 호출해도 그 로봇 카메라 기준 좌표가 나오고, 그 좌표로 팔이 집는다
 
 실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)
+
+## 비전 셋으로 나누기 (1차 이후)
+
+팔 비전(이 패키지 · `/vision/detect`) · 주행 비전(회피 · 정밀 주차 · move_to_server 안) · 관제 비전(CCTV 감시 · `/control/vision_events`). 입력 · 출력 · 담당은 [로드맵 「비전」](../docs/ROADMAP.md#비전--셋으로-나눔). 학습 데이터는 Isaac Replicator 로 자동 생성.
