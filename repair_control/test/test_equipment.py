@@ -1,5 +1,6 @@
 """장비 수동 조작 — 명령 검사 · 안전 규칙 · 상태 기억 · 정지 · 비상정지 (ROS 없이)."""
 import threading
+import time
 
 from fakes import _Log, wait_until
 from repair_interfaces.msg import BayState, EquipmentState
@@ -230,3 +231,62 @@ def test_results_go_to_db(tmp_path):
     assert rows == [{'equipment_id': 'lift_1', 'operation': 'raise', 'result': 'SUCCESS'},
                     {'equipment_id': 'lift_2', 'operation': 'raise', 'result': 'FAILED'}]
     node.db.close()
+
+
+def test_cancel_before_goal_accepted_is_not_lost(monkeypatch):
+    """PR #17 리뷰: goal 수락 전 stop · 비상정지가 사라지면 raise 가 그대로 성공했다."""
+    import sys
+    import types
+
+    class Fut:
+        def __init__(self, value=None, delay=0.0):
+            self.value, self.at = value, time.monotonic() + delay
+
+        def done(self):
+            return time.monotonic() >= self.at
+
+        def result(self):
+            return self.value
+
+    class GoalHandle:
+        accepted = True
+
+        def __init__(self):
+            self.cancelled = False
+
+        def cancel_goal_async(self):
+            self.cancelled = True
+
+        def get_result_async(self):
+            ok = not self.cancelled
+            res = types.SimpleNamespace(result=types.SimpleNamespace(success=ok, message='ok' if ok else 'stopped'))
+            return Fut(res, 0.05)
+
+    class SlowActionClient:
+        def __init__(self, *a, **k):
+            self.gh = GoalHandle()
+
+        def send_goal_async(self, goal, feedback_callback=None):
+            return Fut(self.gh, 0.3)                     # 수락이 늦게 옴
+
+        def server_is_ready(self):
+            return True
+
+    monkeypatch.setitem(sys.modules, 'rclpy.action', types.SimpleNamespace(ActionClient=SlowActionClient))
+    real = sys.modules.get('repair_interfaces.action')
+    eq_action = types.SimpleNamespace(EquipmentTask=types.SimpleNamespace(Goal=lambda: types.SimpleNamespace()),
+                                      MoveTo=getattr(real, 'MoveTo', object), PickPlace=getattr(real, 'PickPlace', object))
+    monkeypatch.setitem(sys.modules, 'repair_interfaces.action', eq_action)
+    from repair_control.equipment import EquipmentClient
+
+    c = EquipmentClient(node=None, eid='lift_1', cb=None)
+    out = {}
+    th = threading.Thread(target=lambda: out.update(r=c.send('raise', '', lambda p: None)))
+    th.start()
+    time.sleep(0.05)
+    c.cancel()                                           # 수락 전 정지
+    th.join(3)
+    assert c.client.gh.cancelled and out['r'] == (False, 'stopped')
+    assert c._cancel_pending is False and c._goal is None   # 다음 명령에 남지 않음
+    c.client.gh = GoalHandle()
+    assert c.send('lower', '', lambda p: None) == (True, 'ok')   # 새 명령은 취소 안 된 채 정상

@@ -127,6 +127,9 @@ class ControlNode(Node):
                 return f'요청할 수 없는 품목: {i}'
         if workplace not in self.locs['workplaces']:
             return f'없는 작업장: {workplace}'
+        busy = self.tasks.active_in(workplace)
+        if busy:      # 같은 구역 두 건이면 대기 칸 · 트레이를 서로 기다리며 멈춘다 (PR #17 리뷰)
+            return f'{workplace} 에 진행 중 작업 {busy} · 정비구역당 1건 (끝난 뒤 요청)'
         lack = self.inventory.lacking(items)
         if lack:
             return f'재고 부족: {lack}'

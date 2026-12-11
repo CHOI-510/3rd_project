@@ -242,26 +242,40 @@ class EquipmentClient:
         self.client = ActionClient(node, EquipmentTask, self.name, callback_group=cb)
         self.timeout = timeout
         self._goal = None
+        self._lock = threading.Lock()
+        self._cancel_pending = False      # goal 수락 전에 들어온 stop · 비상정지 (핸들 받는 즉시 전달)
 
     def ready(self) -> bool:
         return self.client.server_is_ready()
 
     def cancel(self):
-        gh = self._goal
-        if gh is not None:
-            gh.cancel_goal_async()
+        with self._lock:
+            gh = self._goal
+            if gh is None:                # 아직 수락 전 → 기억해 뒀다가 수락되는 순간 취소
+                self._cancel_pending = True
+                return
+        gh.cancel_goal_async()
 
     def send(self, op, target, on_phase):
         from .clients import wait_future
         goal = self._Goal()
         goal.operation, goal.target = op, target
-        gh = wait_future(self.client.send_goal_async(goal, feedback_callback=lambda f: on_phase(f.feedback.phase)), 5.0)
-        if gh is None or not gh.accepted:
-            return False, f'{self.name} goal 거절'
-        self._goal = gh
-        res = wait_future(gh.get_result_async(), self.timeout)
-        self._goal = None
-        if res is None:
-            gh.cancel_goal_async()
-            return False, f'시간 초과 ({self.timeout:.0f}s) → 취소'
-        return bool(res.result.success), res.result.message
+        try:
+            gh = wait_future(self.client.send_goal_async(
+                goal, feedback_callback=lambda f: on_phase(f.feedback.phase)), 5.0)
+            if gh is None or not gh.accepted:
+                return False, 'stopped' if self._cancel_pending else f'{self.name} goal 거절'
+            with self._lock:
+                self._goal = gh
+                pending = self._cancel_pending
+            if pending:
+                gh.cancel_goal_async()
+            res = wait_future(gh.get_result_async(), self.timeout)
+            if res is None:
+                gh.cancel_goal_async()
+                return False, f'시간 초과 ({self.timeout:.0f}s) → 취소'
+            return bool(res.result.success), res.result.message
+        finally:
+            with self._lock:              # 명령 하나가 끝나면 초기화 (다음 명령에 남지 않게)
+                self._goal = None
+                self._cancel_pending = False

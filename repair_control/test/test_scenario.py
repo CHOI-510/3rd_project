@@ -171,3 +171,20 @@ def test_estop_pauses_and_resumes_same_step():
     assert wait_until(lambda: task.state == TaskState.ASSISTING)
     task.done_event.set()
     assert wait_until(lambda: task.state == TaskState.SUCCESS)
+
+
+def test_two_tasks_same_bay_do_not_deadlock():
+    """PR #17 리뷰: 같은 정비구역 두 건 → 두 번째 로봇이 대기 칸을 기다리며 트레이를 막아 교착.
+    접수는 관제가 막지만(active_in), 들어와도 두 번째 로봇은 복귀하고 회수는 재배정돼야 한다."""
+    n = FakeNode()
+    t1, (r1, r2) = start(n, ['part_A', 'driver'])
+    assert wait_until(lambda: t1.state == TaskState.ASSISTING)
+    assert n.tasks.active_in('lift_1') == t1.id
+    t2, (r3,) = start(n, ['driver'], ['robot3'])
+    assert wait_until(lambda: t2.state == TaskState.ASSISTING)
+    assert wait_until(lambda: r3.location == r3.home and r3.task_id == '')   # 대기 대신 복귀
+    t1.done_event.set()
+    assert wait_until(lambda: t1.state == TaskState.SUCCESS)                 # 첫 작업은 막히지 않음
+    t2.done_event.set()
+    assert wait_until(lambda: t2.state == TaskState.SUCCESS)                 # 두 번째는 재배정 회수
+    assert n.tasks.active_in('lift_1') == ''

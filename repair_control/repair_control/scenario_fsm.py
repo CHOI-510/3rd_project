@@ -42,6 +42,7 @@ class ScenarioRunner:
         self.robots = robots
         self.log = node.events
         self.db = getattr(node, 'db', None)
+        self._unparked = set()        # 대기 칸이 남의 것이라 복귀한 로봇 → 회수는 재배정
 
     def start(self):
         self.task.state = TaskState.WORKING
@@ -57,7 +58,11 @@ class ScenarioRunner:
     def _run(self):
         t, tm = self.task, self.node.tasks
         stay = tm.after_deliver() == 'stay'
-        slots = iter(tm.parks(t) if stay else [])
+        # 다른 작업 로봇이 쓰고 있는 대기 칸은 빼고 배정 (못 받은 로봇은 복귀 → 회수 때 재배정).
+        # 접수 단계에서 정비구역당 1건으로 막지만, 막힌 경로로 들어와도 교착하지 않게 한 번 더.
+        owners = self.node.reservations.snapshot()
+        mine = set(r.id for r in self.robots)
+        slots = iter([p for p in (tm.parks(t) if stay else []) if owners.get(p) in (None, *mine)])
         jobs, stayers, rest = [], [], []         # stayers: (로봇, 회수 품목) · rest: 새로 배정할 회수 품목
         for r, item in zip(self.robots, t.items):
             ret = tm.return_item_of(item)
@@ -69,7 +74,8 @@ class ScenarioRunner:
                 rest.append(ret)
 
         ok = self._phase(jobs)                   # 동기화 ①
-        parked = [(r, ret) for r, ret in stayers if r.task_id == t.id]
+        parked = [(r, ret) for r, ret in stayers if r.task_id == t.id and r.id not in self._unparked]
+        rest += [ret for r, ret in stayers if r.id in self._unparked]
         if t.cancel_event.is_set():
             self._release([r for r, _ in parked], '취소')
             return self._finish(TaskState.CANCELED, '취소됨')
@@ -173,7 +179,7 @@ class ScenarioRunner:
         finally:
             if deliver and not picked:
                 self.node.inventory.put(item)          # 출고 되돌리기
-            if not (keep and results.get(robot.id)):
+            if not (keep and results.get(robot.id)) or robot.id in self._unparked:
                 robot.task_id = ''
 
     def _go_home(self, robot, why):
@@ -215,6 +221,15 @@ class ScenarioRunner:
                 robot.state = RobotState.CHARGING
             return ok
         if k == 'park':
+            owner = self.node.reservations.snapshot().get(s.target)
+            if owner not in (None, robot.id):            # 다른 로봇 자리 → 트레이를 막고 기다리지 말고 복귀
+                self.log.warn(f'{s.target} 사용 중({owner}) → 대기 대신 충전소 복귀 · 회수는 재배정',
+                              robot_id=robot.id, task_id=self.task.id)
+                self._unparked.add(robot.id)
+                ok = self.node.mover.go(robot, robot.home, self._check)
+                if ok:
+                    robot.state = RobotState.CHARGING
+                return ok
             ok = self.node.mover.go(robot, s.target, self._check)
             if ok:
                 robot.state = RobotState.WAITING

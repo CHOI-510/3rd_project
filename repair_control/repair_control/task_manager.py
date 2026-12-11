@@ -76,6 +76,13 @@ class TaskManager:
         self.tasks[task.id] = task
         return task
 
+    def active_in(self, workplace: str) -> str:
+        """그 작업장에서 아직 안 끝난 작업 ID · 없으면 ''. (1차: 정비구역당 진행 중 작업 1건)"""
+        for t in list(self.tasks.values()):
+            if t.workplace == workplace and not t.finished():
+                return t.id
+        return ''
+
     def get(self, tid: str):
         return self.tasks.get(tid)
 
