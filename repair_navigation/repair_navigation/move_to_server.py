@@ -1,14 +1,7 @@
-"""실제 주행 서버 (PC A · 우현). 로봇 namespace 안에서 뜬다.
+"""Forward MoveTo to Nav2 and verify the final pose with terminal alignment."""
 
-MoveTo(x, y, yaw) → Nav2 navigate_to_pose 로 전달 → 도착 후 정차 보정 → success
-관제와 (나중의) RMF fleet adapter 는 Nav2 를 직접 부르지 않고 항상 여기를 거친다.
-
-TODO(우현)
-- 정차 보정: amcl_pose 와 목표 yaw 차이를 cmd_vel 로 미세 회전 · 전진
-- 실패 · 재시도 정책 (Nav2 recovery 이후에도 실패하면 success=False)
-- /robotN/amcl_pose 발행 확인 (관제 상태판이 이걸 구독)
-"""
 import math
+import threading
 import time
 
 import rclpy
@@ -18,77 +11,115 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalRespons
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from repair_interfaces.action import MoveTo
-
 from repair_common import names
+from repair_interfaces.action import MoveTo
+from tf2_ros import TransformException
+
+from .terminal_alignment import TerminalAlignment
 
 
-def _wait(future, timeout):
-    end = time.monotonic() + timeout
-    while not future.done():
-        if time.monotonic() > end:
-            return None
+def wait_for_result(future, goal, timeout):
+    deadline = time.monotonic() + timeout
+    while rclpy.ok() and not goal.is_cancel_requested and time.monotonic() < deadline:
+        if future.done():
+            try:
+                return future.result()
+            except Exception as error:
+                raise RuntimeError(f"Nav2 action request failed: {error}") from error
         time.sleep(0.02)
-    return future.result()
+    raise RuntimeError("Canceled or timed out while waiting for Nav2")
 
 
 class MoveToServer(Node):
     def __init__(self):
         super().__init__('move_to_server')
-        cb = ReentrantCallbackGroup()
-        self.nav = ActionClient(self, NavigateToPose, names.NAV2_ACTION, callback_group=cb)
+        self._motion_slot = threading.Lock()
+        self._alignment = TerminalAlignment(self)
+        group = ReentrantCallbackGroup()
+        self.nav = ActionClient(self, NavigateToPose, names.NAV2_ACTION, callback_group=group)
         self._server = ActionServer(
             self, MoveTo, names.MOVE_TO, execute_callback=self._execute,
-            goal_callback=lambda _: GoalResponse.ACCEPT,
-            cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=cb)
+            goal_callback=self._accept, cancel_callback=lambda _: CancelResponse.ACCEPT,
+            callback_group=group,
+        )
 
-    def _execute(self, gh):
-        g = gh.request
-        res = MoveTo.Result()
-        if not self.nav.wait_for_server(timeout_sec=5.0):
-            self.get_logger().error('Nav2 navigate_to_pose 없음')
-            gh.abort()
-            return res
+    def _accept(self, goal):
+        if not all(map(math.isfinite, (goal.x, goal.y, goal.yaw))):
+            return GoalResponse.REJECT
+        return GoalResponse.ACCEPT if self._motion_slot.acquire(blocking=False) else GoalResponse.REJECT
 
-        goal = NavigateToPose.Goal()
-        goal.pose.header.frame_id = 'map'
-        goal.pose.header.stamp = self.get_clock().now().to_msg()
-        goal.pose.pose.position.x = g.x
-        goal.pose.pose.position.y = g.y
-        goal.pose.pose.orientation.z = math.sin(g.yaw / 2.0)
-        goal.pose.pose.orientation.w = math.cos(g.yaw / 2.0)
+    def _cancel_approach(self, submission):
+        try:
+            handle = submission.result()
+            if handle is not None and handle.accepted:
+                handle.cancel_goal_async()
+                # Keep exclusive ownership until the old Nav2 goal actually ends.
+                handle.get_result_async().add_done_callback(lambda _: self._motion_slot.release())
+                return
+        except Exception as error:
+            self.get_logger().warning(f"Failed to cancel Nav2 goal: {error}")
+        self._motion_slot.release()
 
-        nav_gh = _wait(self.nav.send_goal_async(goal), 5.0)
-        if nav_gh is None or not nav_gh.accepted:
-            gh.abort()
-            return res
-        fut = nav_gh.get_result_async()
-        while not fut.done():
-            if gh.is_cancel_requested:
-                nav_gh.cancel_goal_async()
-                gh.canceled()
-                return res
-            time.sleep(0.05)
-        if fut.result().status != GoalStatus.STATUS_SUCCEEDED:
-            gh.abort()
-            return res
+    def _execute(self, goal_handle):
+        target = goal_handle.request
+        result = MoveTo.Result()
+        submission = None
+        try:
+            if not self.nav.wait_for_server(timeout_sec=5.0):
+                raise RuntimeError("Nav2 navigate_to_pose server is unavailable")
+            if goal_handle.is_cancel_requested:
+                raise RuntimeError("MoveTo canceled before Nav2 approach")
 
-        # TODO(우현): 정차 보정
-        gh.succeed()
-        res.success = True
-        return res
+            goal = NavigateToPose.Goal()
+            goal.pose.header.frame_id = 'map'
+            goal.pose.header.stamp = self.get_clock().now().to_msg()
+            goal.pose.pose.position.x = target.x
+            goal.pose.pose.position.y = target.y
+            goal.pose.pose.orientation.z = math.sin(target.yaw / 2.0)
+            goal.pose.pose.orientation.w = math.cos(target.yaw / 2.0)
+
+            submission = self.nav.send_goal_async(goal)
+            nav_goal = wait_for_result(submission, goal_handle, 5.0)
+            if not nav_goal.accepted:
+                raise RuntimeError("Nav2 rejected the approach goal")
+            approach = wait_for_result(nav_goal.get_result_async(), goal_handle, 240.0)
+            submission = None
+            if approach.status != GoalStatus.STATUS_SUCCEEDED:
+                raise RuntimeError(f"Nav2 approach ended with status {approach.status}")
+
+            self._alignment.settle(goal_handle, goal.pose.pose)
+            if goal_handle.is_cancel_requested:
+                raise RuntimeError("MoveTo canceled during terminal alignment")
+            goal_handle.succeed()
+            result.success = True
+        except (RuntimeError, TransformException) as error:
+            self.get_logger().warning(str(error))
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
+        finally:
+            try:
+                self._alignment.stop()
+            finally:
+                if submission is None:
+                    self._motion_slot.release()
+                else:
+                    submission.add_done_callback(self._cancel_approach)
+        return result
 
 
 def main():
     rclpy.init()
     node = MoveToServer()
-    ex = MultiThreadedExecutor()
-    ex.add_node(node)
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
     try:
-        ex.spin()
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        executor.shutdown()
         node.destroy_node()
         rclpy.try_shutdown()
 

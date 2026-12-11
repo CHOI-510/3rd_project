@@ -16,13 +16,21 @@ def load_config():
 
 
 def spawn_world(cfg):
+    from pxr import Usd
     from isaacsim.core.api import World
-    from isaacsim.core.utils.stage import open_stage
+    from isaacsim.core.utils.stage import get_current_stage, open_stage
 
     env = cfg.get('env_usd', '')
     path = env if os.path.isabs(env) else os.path.join(HERE, env)
     if env and os.path.exists(path):
         open_stage(path)                     # 장면 파일 통째로 열기 (맵 · 로봇 · 소품 · 저장된 그래프 포함)
+        # The EKF owns odom -> base_link. Disable that one publisher in older
+        # copies of the shared scene as well, while keeping odom and laser TF.
+        stage = get_current_stage()
+        odom_tf = stage.GetPrimAtPath('/World/Robot1ROS2/OdomTF')
+        if odom_tf and odom_tf.IsActive():
+            with Usd.EditContext(stage, stage.GetSessionLayer()):
+                odom_tf.SetActive(False)
         print(f'[spawn] 장면 열기: {path}')
     else:
         print(f'[spawn] !! env_usd 없음: {path} → 빈 장면으로 시작')

@@ -8,8 +8,10 @@ amcl:
     map_topic: map
     robot_model_type: nav2_amcl::OmniMotionModel
     laser_model_type: likelihood_field
-    laser_max_range: 12.0
-    max_beams: 90
+    laser_max_range: 20.0
+    max_beams: 135
+    sigma_hit: 0.085
+    laser_likelihood_max_dist: 0.55
     min_particles: 800
     max_particles: 2500
     alpha1: 0.05
@@ -17,8 +19,8 @@ amcl:
     alpha3: 0.04
     alpha4: 0.04
     alpha5: 0.06
-    update_min_d: 0.025
-    update_min_a: 0.035
+    update_min_d: 0.012
+    update_min_a: 0.025
     transform_tolerance: 0.35
     tf_broadcast: true
     set_initial_pose: true
@@ -30,14 +32,14 @@ bt_navigator:
     use_sim_time: true
     global_frame: map
     robot_base_frame: base_link
-    odom_topic: odom
+    odom_topic: odometry/filtered
     navigators: [navigate_to_pose]
     navigate_to_pose: {plugin: "nav2_bt_navigator::NavigateToPoseNavigator"}
 controller_server:
   ros__parameters:
     use_sim_time: true
     controller_frequency: 20.0
-    odom_topic: odom
+    odom_topic: odometry/filtered
     enable_stamped_cmd_vel: false
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
@@ -46,7 +48,7 @@ controller_server:
     goal_checker_plugins: [goal]
     controller_plugins: [FollowPath]
     progress: {plugin: "nav2_controller::PoseProgressChecker", required_movement_radius: 0.04, required_movement_angle: 0.12, movement_time_allowance: 15.0}
-    goal: {plugin: "nav2_controller::StoppedGoalChecker", xy_goal_tolerance: 0.05, yaw_goal_tolerance: 0.05, trans_stopped_velocity: 0.005, rot_stopped_velocity: 0.01, stateful: false}
+    goal: {plugin: "nav2_controller::StoppedGoalChecker", xy_goal_tolerance: 0.055, yaw_goal_tolerance: 0.10, trans_stopped_velocity: 0.03, rot_stopped_velocity: 0.06, stateful: false}
     FollowPath:
       plugin: nav2_mppi_controller::MPPIController
       motion_model: Omni
