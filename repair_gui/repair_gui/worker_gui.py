@@ -178,18 +178,9 @@ class MainWindow(QtWidgets.QMainWindow):
         for eid, c in (load_equipment().get('equipment') or {}).items():
             row = QtWidgets.QHBoxLayout()
             ops = c.get('ops') or {}
-            per_op = c.get('kind') == 'vehicle'          # 차량: 입고(리프트) · 출고(주차 자리) 대상이 달라서 버튼마다 선택
-            targets = []
-            for t in ops.values():
-                targets += [x for x in (t or []) if x not in targets]
-            combo = None
-            if targets and not per_op:
-                combo = QtWidgets.QComboBox()
-                combo.addItems(targets)
-                row.addWidget(combo, 2)
-            for op in ops:
-                cb = combo
-                if per_op and ops[op]:
+            for op in ops:                               # 명령마다 equipment.yaml 의 ops[명령] 만 선택지로
+                cb = None
+                if ops[op]:
                     cb = QtWidgets.QComboBox()
                     cb.addItems(ops[op])
                     row.addWidget(cb, 1)

@@ -30,13 +30,13 @@ WorkRequest의 작업장이 비어 있으면 첫 번째 작업장을 선택한�
 | Isaac → ROS | `scan`, `odom`, `joint_states` | LaserScan, Odometry, JointState |
 | Isaac → ROS | `wrist_cam/rgb`, `wrist_cam/depth`, `wrist_cam/camera_info` | Image, Image, CameraInfo |
 | Isaac → ROS | `tf`, `tf_static` (각각 `/robotN/tf`, `/robotN/tf_static`) | TFMessage · 프레임 접두사 없음 (`odom` · `base_link` · `laser`) |
-| 팔 서버 → Isaac | `arm_cmd` | String · `"<id> pick <item>"` \| `"<id> place <preset>"` |
+| 팔 서버 → Isaac | `arm_cmd` | String · `"<id> pick <item>"` \| `"<id> place <preset>"` \| `"<id> stop"` |
 | Isaac → 팔 서버 | `arm_result` | String · `"<id> ok"` \| `"<id> fail <이유>"` |
 | 장비 bridge → Isaac | `/<장비>/equip_cmd` | String · `"<id> <op> [target]"` \| `"<id> stop"` |
 | Isaac → 장비 bridge | `/<장비>/equip_result` | String · `"<id> ok"` \| `"<id> fail <이유>"` \| `"<id> phase <text>"` |
 
 팔 연동 (0.5차 ~): Isaac 은 `repair_interfaces` 를 import 할 수 없어서 팔 동작을 Isaac 이 직접 실행하고, `pick_place_server` 가 PickPlace 액션과 위 문자열 토픽을 번역한다.
-`id` 는 팔 서버가 1 부터 올리는 정수이고 Isaac 은 받은 id 를 그대로 돌려준다. 명령마다 결과는 반드시 하나 (없으면 팔 서버가 `timeout` 파라미터(기본 90 s) 뒤 실패).
+`id` 는 팔 서버가 만드는 `<세션>-<번호>` (서버를 재시작하면 세션이 바뀜) 이고 Isaac 은 받은 id 를 그대로 돌려준다. 액션이 취소되면 `"<id> stop"` 을 보내고 Isaac 은 그 동작을 버린 뒤 `"<id> fail stopped"`. 명령마다 결과는 반드시 하나 (없으면 팔 서버가 `timeout` 파라미터(기본 90 s) 뒤 실패).
 `preset`: `tray`(작업장 트레이 위) · `rack`(공구정리대 책상 위) · `bin`. pick 좌표는 Isaac 이 물체 prim 월드 좌표로 정한다 (액션의 pose 는 이 단계에서 쓰지 않음).
 
 0.5차 robot1 장면은 저장된 RTX 스캔 그래프를 사용한다. Isaac은

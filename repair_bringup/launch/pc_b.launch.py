@@ -5,6 +5,7 @@
   ros2 launch repair_bringup pc_b.launch.py web:=true web_port:=8090   # 포트가 겹칠 때
   ros2 launch repair_bringup pc_b.launch.py gui:=false web:=true
   ros2 launch repair_bringup pc_b.launch.py move_backend:=rmf db_path:=/tmp/test.db
+  ros2 launch repair_bringup pc_b.launch.py robots:=robot1,robot2      # 가동 로봇만 (PC A 의 robots:= 와 같게)
 """
 import os
 
@@ -25,9 +26,11 @@ def generate_launch_description():
         DeclareLaunchArgument('web_port', default_value='8080'),
         DeclareLaunchArgument('move_backend', default_value='reservations'),
         DeclareLaunchArgument('db_path', default_value=os.path.expanduser('~/.ros/repair.db')),
+        DeclareLaunchArgument('robots', default_value='', description='가동 로봇 (쉼표) · 비우면 robots.yaml 전부'),
         Node(package='repair_control', executable='control_node', output='screen',
              parameters=[{'move_backend': LaunchConfiguration('move_backend'),
-                          'db_path': LaunchConfiguration('db_path')}]),
+                          'db_path': LaunchConfiguration('db_path'),
+                          'robots': LaunchConfiguration('robots')}]),
         Node(package='repair_gui', executable='worker_gui', output='screen',
              condition=IfCondition(LaunchConfiguration('gui'))),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(web_launch),

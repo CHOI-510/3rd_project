@@ -49,8 +49,16 @@ source ~/3rd_project_ws/src/repair_project/setup_env.sh a   # PC A=a · 관제 P
 ```bash
 source ~/3rd_project_ws/src/repair_project/setup_env.sh b local
 ros2 launch repair_bringup fake_all.launch.py equipment:=true     # 관제 + 관리자 GUI + 로봇 4대 · 비전 · 장비 fake
-cd ~/3rd_project_ws/src/repair_project && ./test.sh --smoke       # GUI 없이 한 사이클 자동 확인
 ```
+
+자동 한 사이클 확인(smoke)은 **위 fake_all 을 끈 뒤** 따로 (같은 도메인에 fake_all 을 또 띄우고 fake DB 를 초기화하기 때문):
+
+```bash
+cd ~/3rd_project_ws/src/repair_project
+REPAIR_SMOKE_DIR=$(mktemp -d) ./test.sh --smoke                  # 기록은 임시 폴더에 (내 /tmp/repair_fake.db 보존)
+```
+
+smoke 는 로봇 운반 · 회수만 본다. 장비는 GUI 버튼으로 따로 ([TESTING](TESTING.md)).
 
 작업자 웹까지: `fake_all.launch.py web:=true` → 같은 네트워크에서 `http://<PC IP>:8080`. ROS 없이 화면만: `cd repair_web/web && python3 -m http.server 8080` → `?demo=1`.
 
@@ -75,9 +83,9 @@ ros2 run repair_control cli request driver --robots robot1     # 또는 GUI
 | A | 2 | `source setup_env.sh a` → `ros2 launch repair_bringup pc_a.launch.py robots:=robot1,robot2` |
 | A | 3 | `ros2 launch repair_equipment fake_equipment.launch.py real:=lift_1,lift_2` (장비 쓸 때) |
 | C (비전) | 1 | `source setup_env.sh c` → `ros2 launch repair_bringup pc_c.launch.py` |
-| B (관제) | 1 | `source setup_env.sh b` → `ros2 launch repair_bringup pc_b.launch.py web:=true` |
+| B (관제) | 1 | `source setup_env.sh b` → `ros2 launch repair_bringup pc_b.launch.py web:=true robots:=robot1,robot2` |
 
-세 PC 가 같은 커밋인지 먼저: `git rev-parse --short HEAD`. 안 되는 파트는 그 launch 만 fake 로 바꿔 계속 (`fake_nav:=true` · `fake_manip:=true` · `use_fake:=true`).
+세 PC 가 같은 커밋인지 먼저: `git rev-parse --short HEAD`. **PC A 와 PC B 의 `robots:=` 는 같게** — 관제는 그 로봇에만 작업을 보낸다 (안 띄운 로봇에 배정되는 걸 막음). 안 되는 파트는 그 launch 만 fake 로 바꿔 계속 (`fake_nav:=true` · `fake_manip:=true` · `use_fake:=true`).
 
 ## 4. 자주 막히는 것
 

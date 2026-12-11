@@ -65,8 +65,13 @@ class ControlNode(Node):
 
         self.locs = load_locations()
         robots_cfg = load_robots()
+        # 가동 로봇: PC A 에서 실제로 띄운 로봇만 (pc_a robots:= 와 같은 값) · 비우면 robots.yaml 전부
+        active = [s.strip() for s in str(self.declare_parameter('robots', '').value).split(',') if s.strip()]
+        unknown = [r for r in active if r not in robots_cfg['robots']]
+        if unknown:
+            raise RuntimeError(f'robots.yaml 에 없는 로봇: {unknown}')
         self.robots = {rid: RobotHandle(self, rid, rc, self.locs, self.cb)
-                       for rid, rc in robots_cfg['robots'].items()}
+                       for rid, rc in robots_cfg['robots'].items() if not active or rid in active}
         self.detector = DetectClient(self, self.cb)
         self.tasks = TaskManager(self.locs, start_seq=self.db.next_task_seq())
         self.allocator = Allocator(robots_cfg['battery']['assign_min'])
@@ -89,7 +94,7 @@ class ControlNode(Node):
         self.create_service(SetBool, names.ESTOP, self.on_estop, callback_group=self.cb)
         self.create_service(EquipmentCommand, names.EQUIPMENT_COMMAND, self.on_equipment, callback_group=self.cb)
 
-        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대 · 장비 {len(self.equipment.items)}대 · '
+        self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대({",".join(self.robots)}) · 장비 {len(self.equipment.items)}대 · '
                          f'이동 {self.mover.name} · DB {self.db.path}')
 
     # ── 작업 지시
@@ -98,7 +103,8 @@ class ControlNode(Node):
         items = [r.item for r in req.items for _ in range(max(1, r.count))]
         workplace = req.workplace or self.tasks.default_workplace
         with self.lock:
-            err = self._validate(items, workplace)
+            off = [r for r in req.robot_ids if r and r not in self.robots]
+            err = f'가동 중이 아닌 로봇 지정: {off}' if off else self._validate(items, workplace)
             robots = None if err else self.allocator.pick(self.robots, len(items), req.robot_ids)
             if not err and robots is None:
                 err = '배정 가능한 로봇 없음 (대기 중 · 배터리 기준 확인)'
@@ -174,6 +180,9 @@ class ControlNode(Node):
             res.accepted, res.message = False, '로봇 또는 장소 이름 확인'
             return res
         with self.lock:
+            if not r.online():
+                res.accepted, res.message = False, f'{r.id} 주행 · 팔 서버 없음 (PC A 에서 안 띄움)'
+                return res
             if not (r.available() or (r.task_id == '' and r.state == RobotState.FAILED)):
                 res.accepted, res.message = False, f'{r.id} 작업 중 · 소환 불가'
                 return res

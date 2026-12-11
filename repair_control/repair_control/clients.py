@@ -8,6 +8,7 @@
 시나리오는 로봇마다 별도 스레드에서 실행되므로 한 로봇이 기다리는 동안
 다른 로봇의 결과 수신이 막히지 않는다. (spin_until_future_complete 금지)
 """
+import threading
 import time
 
 from rclpy.action import ActionClient
@@ -17,6 +18,16 @@ from repair_interfaces.srv import Detect
 
 from repair_common import names
 from repair_common.config_loader import location_xyyaw
+
+
+def cancel_late_goal(fut):
+    """수락 응답을 포기한 goal 이 나중에라도 수락되면 바로 취소 (로봇 · 장비가 혼자 움직이지 않게)."""
+    try:
+        gh = fut.result()
+    except Exception:
+        return
+    if gh is not None and getattr(gh, 'accepted', False):
+        gh.cancel_goal_async()
 
 
 def wait_future(future, timeout: float):
@@ -49,11 +60,19 @@ class RobotHandle:
         self._move = ActionClient(node, MoveTo, self._move_name, callback_group=cb)
         self._pp = ActionClient(node, PickPlace, self._pp_name, callback_group=cb)
         self._goal = None
+        self._goal_lock = threading.Lock()
+        self._cancel_pending = False      # goal 수락 전에 들어온 취소 · 비상정지 (핸들 받는 즉시 전달)
+        self._sending = False             # _run 진행 중일 때만 취소를 기억 (쉬는 로봇의 다음 이동을 막지 않게)
         self._pre_estop = None
 
     # ── 상태
+    def online(self) -> bool:
+        """주행 · 팔 액션 서버가 둘 다 떠 있는지 (꺼진 로봇에 작업을 보내지 않게)."""
+        return self._move.server_is_ready() and self._pp.server_is_ready()
+
     def available(self) -> bool:
-        return self.task_id == '' and self.state in (RobotState.CHARGING, RobotState.WAITING)
+        return (self.task_id == '' and self.state in (RobotState.CHARGING, RobotState.WAITING)
+                and self.online())
 
     def to_msg(self) -> RobotState:
         m = RobotState()
@@ -95,9 +114,13 @@ class RobotHandle:
         return self._run(self._pp, self._pp_name, goal, timeout)
 
     def cancel(self):
-        gh = self._goal
-        if gh is not None:
-            gh.cancel_goal_async()
+        with self._goal_lock:
+            gh = self._goal
+            if gh is None:                # 수락 전 → 기억했다가 수락되는 순간 취소 (보내는 중일 때만)
+                if self._sending:
+                    self._cancel_pending = True
+                return
+        gh.cancel_goal_async()
 
     def set_estop(self, on: bool):
         if on:
@@ -108,23 +131,38 @@ class RobotHandle:
         elif self.state == RobotState.ESTOP:
             self.state = self._pre_estop if self._pre_estop is not None else RobotState.CHARGING
 
-    def _run(self, client, name, goal, timeout) -> bool:
+    def _run(self, client, name, goal, timeout, accept_timeout: float = 5.0) -> bool:
         log = self.node.events
-        if not client.wait_for_server(timeout_sec=3.0):
-            log.error(f'{name} 서버 없음', robot_id=self.id)
-            return False
-        gh = wait_future(client.send_goal_async(goal), 5.0)
-        if gh is None or not gh.accepted:
-            log.error(f'{name} goal 거절', robot_id=self.id)
-            return False
-        self._goal = gh
-        res = wait_future(gh.get_result_async(), timeout)
-        self._goal = None
-        if res is None:
-            log.error(f'{name} 시간 초과 ({timeout:.0f}s) → 취소', robot_id=self.id)
-            gh.cancel_goal_async()
-            return False
-        return bool(res.result.success)
+        with self._goal_lock:
+            self._sending, self._cancel_pending = True, False
+        try:
+            if not client.wait_for_server(timeout_sec=3.0):
+                log.error(f'{name} 서버 없음', robot_id=self.id)
+                return False
+            fut = client.send_goal_async(goal)
+            gh = wait_future(fut, accept_timeout)
+            if gh is None:
+                fut.add_done_callback(cancel_late_goal)
+                log.error(f'{name} 수락 응답 없음 ({accept_timeout:.0f}s) · 늦게 수락되면 취소', robot_id=self.id)
+                return False
+            if not gh.accepted:
+                log.error(f'{name} goal 거절', robot_id=self.id)
+                return False
+            with self._goal_lock:
+                self._goal = gh
+                pending = self._cancel_pending
+            if pending:
+                gh.cancel_goal_async()
+            res = wait_future(gh.get_result_async(), timeout)
+            if res is None:
+                log.error(f'{name} 시간 초과 ({timeout:.0f}s) → 취소', robot_id=self.id)
+                gh.cancel_goal_async()
+                return False
+            return bool(res.result.success) and not pending
+        finally:
+            with self._goal_lock:
+                self._goal = None
+                self._sending = self._cancel_pending = False
 
 
 class DetectClient:

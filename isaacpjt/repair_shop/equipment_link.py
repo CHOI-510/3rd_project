@@ -181,6 +181,9 @@ class EquipmentRunner:
             if cmd is None:
                 return
             cid, op, target = cmd
+            if self.link.stop_requested(cid):        # 큐에 있는 동안 정지됨 → 움직이지 않고 정지 확인
+                self.link.reply(cid, False, 'stopped')
+                return
             if self.motion is None:
                 self.link.reply(cid, False, 'not_implemented')
                 return

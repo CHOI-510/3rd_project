@@ -98,7 +98,15 @@ class RobotArm:
             cmd = self.link.take()
             if cmd:
                 cid, op, arg = cmd
+                if self.link.stop_requested(cid):       # 기다리는 동안 중단됨 → 움직이지 않고 응답
+                    self.link.reply(cid, False, 'stopped')
+                    return
                 self.task = ArmTask(cid, op, arg, self.motion, self.rcfg, self.cfg, self.held)
+            return
+        if self.link.stop_requested(self.task.cid):     # 관제 취소 · 비상정지 → 지금 동작 버리고 접은 뒤 응답
+            self.pending = (self.task.cid, False, 'stopped')
+            self.task = None
+            self._start_home()
             return
         self.task.step()
         if self.task.done:

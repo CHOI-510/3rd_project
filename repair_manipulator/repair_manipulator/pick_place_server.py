@@ -7,14 +7,17 @@
                                        ◀──/robotN/arm_result (String)──
 
 약속 (docs/INTERFACES.md 「Isaac 표준 브리지 계약」)
-  arm_cmd    : "<id> pick <item>"   |  "<id> place <preset>"
+  arm_cmd    : "<id> pick <item>"   |  "<id> place <preset>"  |  "<id> stop" (액션 취소 시 · Isaac 이 그 동작을 버리고 접음)
   arm_result : "<id> ok"            |  "<id> fail <이유>"
-  id 는 이 노드가 1 부터 올리는 정수. 다른 id 의 결과는 무시한다.
+  id 는 "<세션>-<번호>" (노드를 켤 때마다 세션이 바뀜 → 재시작해도 Isaac 이 이전 id 로 착각해 무시하지 않음).
+  다른 id 의 결과는 무시한다.
 
 TODO(지환 · 1차 이후): MoveIt 으로 바꿀 때는 _send() 자리만 바뀐다 (docs/ROADMAP.md 「MoveIt」).
 """
 import itertools
+import os
 import threading
+import time
 
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
@@ -33,6 +36,7 @@ class PickPlaceServer(Node):
         self.declare_parameter('timeout', 90.0)        # 팔 동작 하나 최대 시간 (s)
         cb = ReentrantCallbackGroup()
         self._ids = itertools.count(1)
+        self._session = f'{(int(time.time()) ^ os.getpid()) & 0xffff:04x}'
         self._lock = threading.Lock()
         self._waiting = {}                              # id → [Event, 결과 문자열]
         self._busy = False
@@ -78,7 +82,9 @@ class PickPlaceServer(Node):
 
     # ── Isaac 과 주고받기
     def _send(self, gh, body: str) -> bool:
-        cid = str(next(self._ids))
+        if gh.is_cancel_requested:                       # 수락 직후 이미 취소 → Isaac 에 보내지 않음
+            return False
+        cid = f'{self._session}-{next(self._ids)}'
         ev = threading.Event()
         with self._lock:
             self._waiting[cid] = [ev, '']
@@ -90,7 +96,9 @@ class PickPlaceServer(Node):
         while not ev.wait(0.1):
             waited += 0.1
             if gh.is_cancel_requested:
-                self.get_logger().warn(f'{cid} 취소 (Isaac 동작은 끝까지 갈 수 있음)')
+                self._pub.publish(String(data=f'{cid} stop'))     # Isaac 에도 중단 전달
+                self.get_logger().warn(f'{cid} 취소 → Isaac 에 stop')
+                ev.wait(10.0)                                     # 접고 "fail stopped" 응답까지 잠깐 기다림
                 break
             if waited > timeout:
                 self.get_logger().error(f'{cid} {body} 시간 초과 ({timeout:.0f}s) · Isaac 쪽 응답 없음')

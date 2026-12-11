@@ -18,6 +18,7 @@ const EQUIP_STATE = [['대기', '#1e8a4c'], ['동작 중', '#1f5fbf'], ['실패'
 const OP_LABEL = { raise: '올리기', lower: '내리기', goto: '부르기', pick: '꺼내기', place: '내려놓기', home: '복귀', enter: '입고', exit: '출고' };
 const BAY_STATE = [['차 없음', '#5b6b82'], ['차 있음', '#1e8a4c'], ['정비 중', '#8a5a00'], ['입출고 중', '#1f5fbf']];
 const POS_LABEL = { lowered: '내려감', raised: '올라감', moving: '움직이는 중', unknown: '확인 필요',
+  tire_rack: '타이어 랙', handoff: '전달 구역', forklift_home: '지게차 대기',
   parking_1: '주차 1', parking_2: '주차 2', lift_1: '정비구역 1', lift_2: '정비구역 2' };
 
 let cfg = null, ros = null, status = null;
@@ -136,12 +137,10 @@ function buildEquip() {
   const eq = cfg.equipment || {};
   $('equipList').innerHTML = Object.entries(eq).map(([id, c]) => {
     const ops = c.ops || {};
-    const perOp = c.kind === 'vehicle';             // 차량: 입고(리프트) · 출고(주차 자리) 대상이 달라서 버튼마다 선택
     const opt = (list) => list.map((t) => `<option value="${esc(t)}">${esc(POS_LABEL[t] || t)}</option>`).join('');
-    const targets = [...new Set(Object.values(ops).flat().filter(Boolean))];
-    const sel = targets.length && !perOp ? `<select data-eqt="${esc(id)}" aria-label="${esc(c.label || id)} 대상">${opt(targets)}</select>` : '';
+    const sel = '';                                  // 명령마다 equipment.yaml 의 ops[명령] 만 선택지로
     const btns = Object.keys(ops).map((op) => {
-      const own = perOp && (ops[op] || []).length ? `<select data-eqt="${esc(id)}:${esc(op)}" aria-label="${esc(OP_LABEL[op] || op)} 대상">${opt(ops[op])}</select>` : '';
+      const own = (ops[op] || []).length ? `<select data-eqt="${esc(id)}:${esc(op)}" aria-label="${esc(OP_LABEL[op] || op)} 대상">${opt(ops[op])}</select>` : '';
       return `${own}<button type="button" data-eq="${esc(id)}" data-op="${esc(op)}" data-need="${(ops[op] || []).length ? 1 : 0}">${esc(OP_LABEL[op] || op)}</button>`;
     }).join('');
     return `<div class="eq" id="eq-${esc(id)}"><div class="t"><b>${esc(c.label || id)}</b><span class="badge" data-eqs="${esc(id)}">-</span><span class="r" data-eqp="${esc(id)}"></span></div>
@@ -150,7 +149,7 @@ function buildEquip() {
   }).join('') || '<div class="step">장비 설정 없음</div>';
   $('equipList').onclick = (e) => {
     const b = e.target.closest('button[data-eq]'); if (!b) return;
-    const s = document.querySelector(`select[data-eqt="${b.dataset.eq}:${b.dataset.op}"]`) || document.querySelector(`select[data-eqt="${b.dataset.eq}"]`);
+    const s = document.querySelector(`select[data-eqt="${b.dataset.eq}:${b.dataset.op}"]`);
     call('equip', { equipment_id: b.dataset.eq, operation: b.dataset.op, target: b.dataset.need === '1' && s ? s.value : '' });
   };
 }

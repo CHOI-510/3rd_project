@@ -68,10 +68,11 @@ ROS_DOMAIN_ID=138 isaacpjt/repair_shop/run_isaac.sh   # 단독 테스트 · Isaa
 
 ```bash
 ros2 topic echo /robot1/arm_result
-ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "1 pick driver"}'
-ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "2 place tray"}'
-ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "3 pick driver"}'
-ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "4 place rack"}'
+ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "t-1 pick driver"}'
+ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "t-2 place tray"}'
+ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "t-3 pick driver"}'
+ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "t-4 place rack"}'
+ros2 topic pub --once /robot1/arm_cmd std_msgs/String '{data: "t-4 stop"}'      # 동작 중단 → "t-4 fail stopped"
 ```
 
 실패 이유: `pick_prim_not_found` · `item_prim_not_found` · `place_prim_not_found` · `tcp_prim_not_found` (경로 확인) · `timeout_<단계>` (goto 가 done 을 안 줌) ·

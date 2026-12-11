@@ -47,11 +47,21 @@ class Task:
         return self.done
 
 
+class FakeTasks:
+    """TaskManager.active_in 과 같은 모양."""
+
+    def __init__(self):
+        self.tasks = {}
+
+    def active_in(self, workplace):
+        return next((t.id for t in self.tasks.values() if t.workplace == workplace and not t.finished()), '')
+
+
 class Node:
     def __init__(self):
         self.estop = False
         self.events = _Log()
-        self.tasks = type('TM', (), {'tasks': {}})()
+        self.tasks = FakeTasks()
 
 
 BAYS = {wp: c['lift'] for wp, c in load_locations()['workplaces'].items()}
@@ -281,6 +291,7 @@ def test_cancel_before_goal_accepted_is_not_lost(monkeypatch):
 
     c = EquipmentClient(node=None, eid='lift_1', cb=None)
     out = {}
+    c.begin()                                            # 관제가 명령을 접수(BUSY)하는 순간
     th = threading.Thread(target=lambda: out.update(r=c.send('raise', '', lambda p: None)))
     th.start()
     time.sleep(0.05)
@@ -288,7 +299,9 @@ def test_cancel_before_goal_accepted_is_not_lost(monkeypatch):
     th.join(3)
     assert c.client.gh.cancelled and out['r'] == (False, 'stopped')
     assert c._cancel_pending is False and c._goal is None   # 다음 명령에 남지 않음
+    c.cancel()                                           # 명령이 끝난 뒤 온 정지는 무시돼야 함
     c.client.gh = GoalHandle()
+    c.begin()
     assert c.send('lower', '', lambda p: None) == (True, 'ok')   # 새 명령은 취소 안 된 채 정상
 
 
@@ -356,6 +369,7 @@ def test_goal_accepted_after_timeout_is_cancelled(monkeypatch):
             return True
 
     c = _client_with(monkeypatch, AC, accept_timeout=0.2)
+    c.begin()
     c.cancel()                                           # 수락 전 정지도 들어온 상태
     ok, msg = c.send('raise', '', lambda p: None)
     assert ok is False and msg != 'stopped' and '수락 응답 없음' in msg   # 정지 확인 전엔 stopped 아님

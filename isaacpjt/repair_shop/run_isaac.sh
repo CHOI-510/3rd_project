@@ -19,4 +19,5 @@ BRIDGE_LIB="$ISAAC_DIR/exts/isaacsim.ros2.bridge/jazzy/lib"
 export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$BRIDGE_LIB"
 echo "[run_isaac] DOMAIN=$ROS_DOMAIN_ID  ISAAC=$ISAAC_DIR  REPO=$REPO_DIR"
 cd "$REPO_DIR"
-exec "$ISAAC_DIR/python.sh" isaacpjt/repair_shop/run_sim.py "$@" 2>&1 | tee /tmp/run_sim.log
+set -o pipefail                     # tee 를 거쳐도 Isaac 의 실패 코드가 그대로 나오게
+"$ISAAC_DIR/python.sh" isaacpjt/repair_shop/run_sim.py "$@" 2>&1 | tee /tmp/run_sim.log

@@ -77,11 +77,9 @@ class EquipmentManager:
         return None
 
     def active_task(self, workplace: str) -> str:
+        """진행 중 작업 조회는 TaskManager.active_in 하나로 (접수 제한 · 출고 제한 · 화면이 같은 규칙)."""
         tasks = getattr(self.node, 'tasks', None)
-        for t in list(getattr(tasks, 'tasks', {}).values()):
-            if t.workplace == workplace and not t.finished():
-                return t.id
-        return ''
+        return tasks.active_in(workplace) if tasks is not None else ''
 
     def bay_vehicle(self, workplace: str) -> str:
         """작업장에 들어와 '서 있는' 차 (드나드는 중이면 '')."""
@@ -142,6 +140,7 @@ class EquipmentManager:
                 e.message = why
                 return False, f'{e.label}: {why}'
             e.state, e.op, e.target = EquipmentState.BUSY, op, target
+            getattr(e.client, 'begin', lambda: None)()   # 이 순간부터 들어온 정지는 이 명령의 것
             e.command = f'{op} {target}'.strip()
             e.phase, e.message = '', ''
             if e.kind == 'lift':
@@ -234,15 +233,6 @@ class EquipmentManager:
             e.client.cancel()
 
 
-def _cancel_late_goal(fut):
-    try:
-        gh = fut.result()
-    except Exception:
-        return
-    if gh is not None and getattr(gh, 'accepted', False):
-        gh.cancel_goal_async()
-
-
 class EquipmentClient:
     """/<장비>/equipment_task 액션 클라이언트 (블로킹 send · 관제 MultiThreadedExecutor 전제)."""
 
@@ -259,6 +249,12 @@ class EquipmentClient:
         self._goal = None
         self._lock = threading.Lock()
         self._cancel_pending = False      # goal 수락 전에 들어온 stop · 비상정지 (핸들 받는 즉시 전달)
+        self._sending = False             # 명령 하나가 진행 중일 때만 정지를 기억 (끝난 뒤 온 정지가 다음 명령을 죽이지 않게)
+
+    def begin(self):
+        """관제가 명령을 접수(BUSY)하는 순간 부른다."""
+        with self._lock:
+            self._sending, self._cancel_pending = True, False
 
     def ready(self) -> bool:
         return self.client.server_is_ready()
@@ -266,13 +262,14 @@ class EquipmentClient:
     def cancel(self):
         with self._lock:
             gh = self._goal
-            if gh is None:                # 아직 수락 전 → 기억해 뒀다가 수락되는 순간 취소
-                self._cancel_pending = True
+            if gh is None:                # 아직 수락 전 → 기억해 뒀다가 수락되는 순간 취소 (명령 진행 중일 때만)
+                if self._sending:
+                    self._cancel_pending = True
                 return
         gh.cancel_goal_async()
 
     def send(self, op, target, on_phase):
-        from .clients import wait_future
+        from .clients import cancel_late_goal, wait_future
         goal = self._Goal()
         goal.operation, goal.target = op, target
         try:
@@ -280,7 +277,7 @@ class EquipmentClient:
             gh = wait_future(fut, self.accept_timeout)
             if gh is None:
                 # 수락 응답이 늦음 → 포기하되, 나중에라도 수락되면 그 goal 을 바로 취소 (장비가 혼자 움직이지 않게)
-                fut.add_done_callback(_cancel_late_goal)
+                fut.add_done_callback(cancel_late_goal)
                 return False, f'수락 응답 없음 ({self.accept_timeout:.0f}s) · 늦게 수락되면 취소'
             if not gh.accepted:
                 return False, f'{self.name} goal 거절'
@@ -297,4 +294,4 @@ class EquipmentClient:
         finally:
             with self._lock:              # 명령 하나가 끝나면 초기화 (다음 명령에 남지 않게)
                 self._goal = None
-                self._cancel_pending = False
+                self._sending = self._cancel_pending = False

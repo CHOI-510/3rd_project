@@ -12,6 +12,8 @@
   id = "<세션>-<번호>". 세션은 이 노드를 켤 때마다 바뀐다 → 노드를 재시작해도 Isaac 이 이전 id 로 착각하지 않음.
   Isaac 은 실제 상태(리프트 높이 · 차량 위치 · 화물)를 확인한 뒤에만 ok 를 보낸다.
   취소(stop)되면 "<id> stop" 을 보낸다 → Isaac 은 그 자리에서 멈추고 "<id> fail stopped".
+  STOPPED 로 기록되는 건 Isaac 이 "fail stopped" 로 정지를 확인한 경우뿐 (응답이 없으면 '상태 확인 필요' 실패).
+  수락 직후 이미 취소된 goal 은 Isaac 에 보내지 않는다.
 """
 import itertools
 import os
@@ -83,6 +85,8 @@ class EquipmentBridge(Node):
         return res
 
     def _send(self, gh, body: str):
+        if gh.is_cancel_requested:               # 수락 직후 이미 취소됨 → Isaac 에 보내지도 않음 (움직인 적 없음)
+            return False, 'stopped'
         cid = f'{self._session}-{next(self._ids)}'
         ev = threading.Event()
         with self._lock:
@@ -100,10 +104,11 @@ class EquipmentBridge(Node):
                 break
         with self._lock:
             _, result, _ = self._waiting.pop(cid)
-        if not result:
-            return False, 'stopped' if stop_sent else f'시간 초과 ({timeout:.0f}s) · Isaac 응답 없음'
+        if not result:   # 정지 확인을 못 받았으면 stopped 가 아님 → 상태 확인 필요한 실패
+            return False, ('정지 응답 없음 · 장비 상태 확인 필요' if stop_sent
+                           else f'시간 초과 ({timeout:.0f}s) · Isaac 응답 없음 · 장비 상태 확인 필요')
         word, _, note = result.partition(' ')
-        return word == 'ok', note
+        return word == 'ok', note                # Isaac 이 "fail stopped" 를 보낸 경우만 note == 'stopped'
 
     def _on_result(self, msg: String):
         cid, _, rest = msg.data.strip().partition(' ')

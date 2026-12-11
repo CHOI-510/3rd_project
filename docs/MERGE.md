@@ -53,7 +53,7 @@ ros2 run repair_control cli request driver --robots robot1             # 또는 
 
 - 대기 칸(`lift_1_park_*`) 좌표가 아직 임시라 벽 · 물체와 겹칠 수 있다. 우현님 좌표가 들어오기 전엔 `locations.yaml` 의 `scenario.after_deliver: return` 으로 바꿔서 테스트 (커밋 X).
 - 로봇을 지정하지 않으면 관제가 robot2 까지 배정한다 → robot2 서버가 없으면 그 단계는 실패. 단독 테스트는 **robot1 지정**.
-- Isaac 재시작 = 2 ~ 4 도 재시작 (시뮬 시간 · `arm_cmd` 번호 초기화). `arm_cmd` 수동 발행은 `901 pick driver` 처럼 큰 번호.
+- Isaac 재시작 = 2 ~ 4 도 재시작 (시뮬 시간 초기화). `arm_cmd` 를 손으로 보낼 땐 `t-1 pick driver` 처럼 관제와 안 겹치는 id.
 
 ---
 
@@ -99,8 +99,8 @@ ros2 run repair_control cli status
 
 ### 통합 중 규칙
 
-- **Isaac 을 재시작하면 robot.launch · 관제도 재시작** (시뮬 시간 · `arm_cmd` 번호가 초기화됨).
-- `arm_cmd` 수동 발행은 `901 pick driver` 처럼 큰 번호 (관제가 쓰는 번호와 겹치면 Isaac 이 무시).
+- **Isaac 을 재시작하면 robot.launch · 관제도 재시작** (시뮬 시간이 초기화됨).
+- `arm_cmd` 를 손으로 보낼 땐 `t-1 pick driver` 처럼 관제(`<세션>-<번호>`)와 안 겹치는 id. 같은 id 는 Isaac 이 한 번만 실행.
 - `initialpose` 는 로봇이 충전소에 있지 않을 때만.
 - 통합 시험 기록을 따로 두려면 `pc_b.launch.py db_path:=/tmp/repair_integration.db`.
 - 막힌 지점 · 원인 · 해결은 이슈로 (라벨 `fix`) → 발표 트러블슈팅 자료.
