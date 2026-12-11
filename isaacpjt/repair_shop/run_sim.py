@@ -12,14 +12,24 @@
 
 0.5차: 장면(env_usd) 하나 = 우현 맵 장면 + 상엽 팔 동작. 팔은 /<ns>/arm_cmd 를 받으면 ArmTask 로 실행.
 """
+import argparse
+
 from isaacsim import SimulationApp
 
-simulation_app = SimulationApp({'headless': False})
+parser = argparse.ArgumentParser(description='Run the Isaac repair shop scene')
+parser.add_argument('--headless', action='store_true', help='Run without opening the Isaac GUI')
+args, kit_args = parser.parse_known_args()
+simulation_app = SimulationApp({
+    'headless': args.headless,
+    'enable_motion_bvh': True,
+    'extra_args': kit_args,
+})
 
 # SimulationApp 생성 이후에만 omni / isaacsim 모듈 import 가능
 from isaacsim.core.utils.extensions import enable_extension  # noqa: E402
 
 enable_extension('isaacsim.ros2.bridge')
+enable_extension('isaacsim.sensors.rtx')
 simulation_app.update()                      # bridge 가 켜진 뒤에 rclpy import (arm_link)
 
 from arm_link import ArmLink, ArmTask  # noqa: E402

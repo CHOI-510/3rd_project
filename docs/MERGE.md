@@ -16,15 +16,24 @@
 
 ### 실행
 
+PC A의 `isaacpjt/repair_shop/assets/`에 팀 공유 파일
+`environment_setting_robot1_nav_05.usd`를 둔다. Isaac 실행기에서 저장된
+RTX LiDAR 그래프를 열며 ROS2의 EKF, AMCL, MoveTo 미세정렬은 실제 주행
+launch에서 함께 올라온다. 두 PC A 터미널에서 동일한 ROS 도메인을 사용한다.
+개인 주행 확인은 138, 팀 통합 기본값은 136이다.
+
 ```bash
 # PC A · Isaac 터미널 (우현 PC · 통합 장면)
 isaac_ros && cd ~/3rd_project_ws/src/repair_project && isaac_python isaacpjt/repair_shop/run_sim.py
 # PC A · ROS 터미널 (안 되는 쪽은 fake_nav:=true / fake_manip:=true)
-ros2 launch repair_bringup robot.launch.py ns:=robot1
+ros2 launch repair_bringup robot.launch.py ns:=robot1 fake_nav:=false fake_manip:=false
 # PC B
 ros2 launch repair_bringup pc_c.launch.py use_fake:=true
 ros2 launch repair_bringup pc_b.launch.py
 ```
+
+주행만 먼저 볼 때는 `fake_manip:=true`로 실행한다. `/robot1/scan`,
+`/robot1/odometry/filtered`, `/robot1/amcl_pose`가 들어온 뒤 목표를 보낸다.
 
 단계 확인: `move_to`(tool_rack) → `arm_cmd "1 pick driver"` → `move_to`(lift_1_tray) → `arm_cmd "2 place tray"` → GUI 한 사이클.
 

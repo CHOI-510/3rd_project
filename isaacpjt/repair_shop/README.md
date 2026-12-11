@@ -2,6 +2,10 @@
 
 PC A GPU. `run_sim.py` 가 Isaac 앱과 ROS 2 Bridge 확장을 열고 `sim_config.yaml` 을 읽어 장면을 연다.
 ROS 쪽 `setup_env.sh` 를 source 한 터미널과 분리한다.
+`assets/environment_setting_robot1_nav_05.usd`를 먼저 배치한다.
+기본 실행은 GUI를 열며 `--headless`를 주면 창 없이 실행한다.
+저장된 RTX LiDAR 그래프는 `/robot1/scan`을 발행한다.
+`odom → base_link` TF와 필터 odometry는 ROS의 EKF가 발행한다.
 
 ```bash
 isaac_ros
