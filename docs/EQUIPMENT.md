@@ -1,57 +1,82 @@
-# Optional equipment — integration 2 candidate
+# 장비 · 리프트 1 · 2 · 지게차 · 차량
 
-Owner: Isaac/environment. Navigation owner remains focused on robot1~4 Nav2.
-No changes to existing FSM, allocation, DB, RMF or default launch. Equipment is
-not a member of robots.yaml. First integration can ignore all these endpoints.
+로봇 시나리오와 별개로 **관리자 GUI · CLI 에서 수동 조작**하는 정비소 설비. 로봇 배정 대상이 아니다 (`robots.yaml` 과 별개).
+1차 통합에서는 부분 실행 (켜고 싶은 장비만). 시나리오에 묶는 것(예: 정비 시작 시 리프트 자동 상승)은 2차 이후 결정.
 
-## Action contract (draft)
+## 흐름
 
-repair_interfaces/action/EquipmentTask: operation, target -> success, message;
-feedback phase. One active action per device. target is a named preset/route/item,
-not arbitrary raw coordinates. Actual allowed targets must be validated by real server.
-
-| Endpoint | Operations | Example target |
-|---|---|---|
-| /vehicle/equipment_task | enter, exit | lift_1, exit_gate |
-| /forklift/equipment_task | retrieve, return | tire |
-| /vehicle_lift/equipment_task | raise, lower | raised, lowered |
-
-Fake endpoints only, independent of fake_all. After rebuilding interfaces:
-
-```bash
-ros2 launch repair_equipment fake_equipment.launch.py
-ros2 action send_goal /vehicle/equipment_task repair_interfaces/action/EquipmentTask "{operation: enter, target: lift_1}" --feedback
-ros2 action send_goal /forklift/equipment_task repair_interfaces/action/EquipmentTask "{operation: retrieve, target: tire}" --feedback
-ros2 action send_goal /vehicle_lift/equipment_task repair_interfaces/action/EquipmentTask "{operation: raise, target: raised}" --feedback
+```
+GUI · CLI ──/equipment/command (EquipmentCommand)──▶ 관제 (검사 · 안전 규칙 · 상태 기억)
+   관제 ──/<장비>/equipment_task (EquipmentTask 액션)──▶ fake 서버  또는  equipment_bridge_server
+   equipment_bridge_server ──/<장비>/equip_cmd ↔ equip_result (String)──▶ Isaac (equipment_link.py)
+상태: 관제 → /control/status 의 equipment[] (EquipmentState) → GUI 「장비 상태」 표
 ```
 
-Fake target IDs are illustrative and not registered inventory/location names.
-Fake success must never be treated as a physical result. Real action servers are
-not implemented. Future server must enforce timeout, cancel/stop and feedback,
-verify actual pose/joint state and load release before returning success.
+팔과 같은 구조다 (Isaac 은 `repair_interfaces` 를 못 쓰므로 bridge 가 문자열로 번역).
 
-## Acceptance gates
+## 장비 · 명령 (`repair_common/config/equipment.yaml`)
 
-1. Vehicle: actual wheel/steering motion, enter/park/exit with final pose feedback.
-2. Forklift: move and steer, raise/lower fork, pick pallet, deliver and release.
-3. Lift: raise/lower supported vehicle, limits and stop, verify actual height.
-4. Standard ROS2 joint command/state and odometry bridge; no custom messages in Isaac.
-5. Only after standalone validation: real ROS action wrapper, Process Manager integration.
+| 장비 (namespace) | 명령 | target | GUI 버튼 |
+|---|---|---|---|
+| `lift_1` · `lift_2` | `raise` · `lower` | 없음 | 올리기 · 내리기 |
+| `forklift` | `goto` · `pick` · `place` · `home` | `tire_rack` · `handoff` (`goto` 는 `forklift_home` 도) | 부르기 · 꺼내기 · 내려놓기 · 복귀 |
+| `vehicle` | `enter` · `exit` | `lift_1` · `lift_2` | 입고 · 출고 |
+| 공통 | `stop` | 없음 | 정지 (진행 중 명령 취소) |
 
-## Integration boundary
+장비 · 명령 · 장소를 늘릴 땐 `equipment.yaml` 만 고친다 → 관제 검사 · GUI 버튼 · fake 서버가 같이 바뀐다. `./test.sh` 로 확인.
 
-No separate Nav2 or RMF fleet in v1. Separate forklift aisle; reserve shared handoff
-and vehicle crossing zones before motion. Do not release reservation until equipment
-is clear; pause/stop on failure. Lift movement only after vehicle positioned and
-zone clear; keep other robots out until confirmed stable. No automatic RMF protection
-for unregistered equipment. Connect equipment stop to global estop before enabling
-real operation. This is simulation logic, not industrial safety certification.
+## 관제 규칙 (`repair_control/equipment.py`)
 
-Do not add equipment to default PC A/fake_all launch until interface freeze and team
-review. Existing RMF move backend remains unchanged. USD files shared externally.
+- 장비마다 명령 1개씩. 실행 중이면 거절, `stop` 은 취소.
+- 비상정지 → 진행 중 장비 명령 모두 취소 · 새 명령 거절.
+- 차량 입출고는 그 리프트가 **내려가 있고 멈춰 있을 때만**. 입고는 차가 밖에 있을 때, 출고는 그 리프트에 있을 때.
+- 차량이 드나드는 중인 리프트는 못 움직인다.
+- 지게차는 빈손일 때만 꺼내기, 들고 있을 때만 내려놓기.
+- 위치 · 화물은 **성공한 명령**으로 관제가 기억한다 (리프트 `lowered`/`raised`, 차량 `outside`/`lift_N`, 지게차 장소 · 적재).
+  중간에 멈춘 리프트는 `unknown` → 작업자가 올리기/내리기로 다시 확정해야 차량이 드나든다.
+- 관제를 재시작하면 리프트는 `lowered`, 차량은 `outside` 로 가정한다 → 재시작 전에 장비를 그 상태로 둔다.
 
-## 담당과 PC 배치
+## 실행
 
-상엽이 PC A에서 Isaac 에셋·표준 브리지 및 실제 장비 서버를 준비한다. 은정은 장비의 standalone 검증과 팀 리뷰 이후 관제 Action client 및 정지 연계를 검토한다. 1차 통합은 장비 기본 비활성으로 진행한다. `pc_a`와 `fake_all`은 장비 서버를 실행하지 않는다.
+```bash
+# fake 로 전체 (GUI 의 장비 조작 버튼까지)
+ros2 launch repair_bringup fake_all.launch.py equipment:=true
+# 통합: 리프트만 Isaac · 나머지는 fake
+ros2 launch repair_equipment fake_equipment.launch.py real:=lift_1,lift_2
+ros2 launch repair_equipment fake_equipment.launch.py real:=all
+# CLI
+ros2 run repair_control cli equip lift_1 raise
+ros2 run repair_control cli equip forklift pick tire_rack
+ros2 run repair_control cli equip vehicle enter lift_2
+ros2 run repair_control cli equip lift_1 stop
+ros2 run repair_control cli status          # [장비] 상태
+# fake 실패 테스트
+ros2 param set /lift_1/fake_equipment_server fail true
+```
 
-fake 서버는 장비별 operation 집합과 비어 있지 않은 target을 검사한다. 장비별 동시 실행은 한 건이며 취소를 수락하면 `FAKE_CANCELED`를 반환한다. 완료 기준은 세 namespace에서 결과와 `FAKE_RUNNING` 피드백 확인, 진행 중 취소, 잘못된 operation·빈 target·중복 goal 거부다. [장비 서버 실행](../repair_equipment/README.md) · [Isaac 장비 설정](../isaacpjt/repair_shop/equipment/README.md)
+## Isaac 약속 (상엽)
+
+`isaacpjt/repair_shop/equipment_link.py` 가 `/<장비>/equip_cmd` 를 받아 실행한다. `sim_config.yaml` 의 `equipment:` 를 채우면 `run_sim.py` 가 켠다.
+
+| 방향 | 토픽 | 내용 |
+|---|---|---|
+| bridge → Isaac | `/<장비>/equip_cmd` | `"<id> <operation> [target]"` · `"<id> stop"` |
+| Isaac → bridge | `/<장비>/equip_result` | `"<id> ok"` · `"<id> fail <이유>"` · `"<id> phase <진행>"` (선택 · 여러 번) |
+
+- `id` 는 `<세션>-<번호>` (bridge 를 재시작하면 세션이 바뀜). 같은 id 는 한 번만 실행.
+- **실제 상태를 확인한 뒤에만 ok** (리프트 캐리지 높이 · 차량 위치 · 포크에 화물). teleport 로 성공 흉내 금지.
+- `stop` 을 받으면 그 자리에서 멈추고 `fail stopped`.
+- 리프트는 구현돼 있다 (`LiftMotion` · `carlift_test.py` 의 프리즘 조인트 drive 목표 높이 → 캐리지 높이로 판정). 지게차 · 차량은 같은 모양(`start` · `step` · `stop`)으로 만들어 `MOTIONS` 에 등록.
+- Isaac 쪽 혼자 확인 (bridge 없이):
+
+```bash
+ros2 topic echo /lift_1/equip_result
+ros2 topic pub --once /lift_1/equip_cmd std_msgs/String '{data: "t-1 raise"}'
+ros2 topic pub --once /lift_1/equip_cmd std_msgs/String '{data: "t-2 lower"}'
+```
+
+## 아직 안 하는 것 (2차 이후)
+
+- 로봇 주행과의 공간 충돌 (지게차 통로 · 차량 진입로 예약). 지금은 작업자가 로봇이 없는 걸 보고 누른다.
+- 정비 시나리오와 자동 연동 (작업 요청 → 차량 입고 → 리프트 상승 …).
+- Open-RMF 에 장비 등록 (RMF lift/door 개념으로 붙일 수 있음).

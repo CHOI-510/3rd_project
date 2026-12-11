@@ -22,4 +22,4 @@
 
 현재 기본 경로는 `reservations` 백엔드와 로봇별 `MoveTo`다. 향후 외부 `repair_rmf` 저장소의 nav graph·fleet adapter가 기존 MoveTo를 호출하도록 연결할 예정이다. `RmfBackend.go()`는 현재 오류를 기록하고 실패를 반환한다.
 
-차량, 지게차, 리프트는 standalone fake 장비 scaffold다. 1차 통합 launch에서는 기본 비활성이며 `robots.yaml`의 배정 대상에도 포함되지 않는다. [장비 통합 범위](EQUIPMENT.md)
+리프트 1 · 2 · 지게차 · 차량은 관제의 `EquipmentManager`가 GUI · CLI 수동 명령을 검사(동시 1건 · 비상정지 · 리프트-차량 안전 규칙)한 뒤 장비별 `EquipmentTask` 서버(fake 또는 Isaac bridge)를 부른다. 로봇 배정 대상이 아니며 시나리오와 자동 연동은 2차 이후다. [장비](EQUIPMENT.md)

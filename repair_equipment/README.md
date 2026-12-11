@@ -1,13 +1,17 @@
-# repair_equipment · 장비 Action
+# repair_equipment · 장비 서버
 
-상엽 · PC A. 차량, 지게차, 리프트별 `EquipmentTask` fake 서버를 제공한다. 각 goal의 operation 및 target을 검사하고 실행 중 phase, 종료 시 success와 message를 반환한다.
+상엽 · PC A. 리프트 1 · 2 · 지게차 · 차량의 `EquipmentTask` 서버. 관제가 GUI · CLI 명령을 검사한 뒤 부른다. 계약 · 규칙 전체는 [장비 문서](../docs/EQUIPMENT.md).
+
+| 실행 파일 | 역할 |
+|---|---|
+| `fake_equipment_server` | `equipment.yaml` 으로 명령 검사 · `duration_sec` 동안 phase 피드백 후 성공 (`fail:=true` 면 실패) |
+| `equipment_bridge_server` | 액션 ↔ `/<장비>/equip_cmd` · `equip_result` 문자열 번역 → Isaac `equipment_link.py` 가 실제로 움직임 |
 
 ```bash
-ros2 launch repair_equipment fake_equipment.launch.py
-ros2 action send_goal /vehicle/equipment_task repair_interfaces/action/EquipmentTask '{operation: enter, target: lift_1}' --feedback
+ros2 launch repair_equipment fake_equipment.launch.py                  # 전부 fake
+ros2 launch repair_equipment fake_equipment.launch.py real:=lift_1,lift_2   # 리프트만 Isaac
+ros2 run repair_control cli equip lift_1 raise
 ```
-
-1차 통합에서는 기본 비활성이다. fake는 물리 장비를 구동하지 않으며, real 서버와 관제 연결은 TODO다. 완료 기준과 세 장비의 호출 예시는 [장비 문서](../docs/EQUIPMENT.md)를 참고한다.
 
 ## Isaac Sim 차량 리프트 데모
 
@@ -19,4 +23,12 @@ Isaac Sim 5.1에서 `repair_equipment/repair_world_12.11.usd`를 열고 **Play**
 
 ## 1차 목표 (12/14) · 상엽
 
-장비는 2차 후보로 standalone 유지. 1차에서 상엽님 범위는 `isaacpjt` 장면 · 에셋이다 → [isaacpjt](../isaacpjt/README.md) · [docs/MERGE.md 「1차」](../docs/MERGE.md)
+관제 · GUI · fake · bridge 는 준비돼 있다 (`fake_all.launch.py equipment:=true` 로 버튼까지 동작). Isaac 쪽을 채우면 바로 붙는다.
+
+- [ ] 통합 장면에 리프트 2대 배치 (`repair_world_12.11.usd` 의 car_lift · 프리즘 조인트 설정 재사용) → `sim_config.yaml` 의 `equipment.lift_1` · `lift_2` 경로 → `real:=lift_1,lift_2` 로 GUI 올리기 · 내리기
+- [ ] 지게차: 에셋 · 포크 조인트 · `tire_rack` · `handoff` · `forklift_home` 경로 → `equipment_link.py` 에 `ForkliftMotion` (부르기 · 꺼내기 · 내려놓기 · 복귀)
+- [ ] (여유 되면) 차량 입고 · 출고: Sonata 를 리프트 위로 · 밖으로 (`VehicleMotion`)
+- 우선순위: **지환님 파지용 물체 · 놓을 곳 prim 이 먼저** (1차 핵심 경로), 장비는 그다음
+- 완료 기준: GUI 버튼으로 Isaac 의 리프트가 실제로 오르내리고, 관제 「장비 상태」 표와 맞는다
+
+[장비 문서](../docs/EQUIPMENT.md) · [docs/MERGE.md 「1차」](../docs/MERGE.md)

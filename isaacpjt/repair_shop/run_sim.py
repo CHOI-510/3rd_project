@@ -119,6 +119,10 @@ def main():
             build_robot_graph(robot, cfg)    # 로봇별 ROS2 Bridge OmniGraph (namespace 적용)
     world.reset()
     arms = [RobotArm(world, r, cfg) for r in cfg['robots']]
+    equipment = []
+    if cfg.get('equipment'):                 # 리프트 · 지게차 · 차량 (equipment_link.py · sim_config 의 equipment)
+        from equipment_link import EquipmentRunner
+        equipment = [EquipmentRunner(eid, ec) for eid, ec in cfg['equipment'].items()]
     print(f'[run_sim] 로봇 {[r["name"] for r in cfg["robots"]]} · grasp_mode={cfg.get("grasp_mode", "attach")}')
 
     while simulation_app.is_running():
@@ -126,8 +130,10 @@ def main():
         if world.is_playing():
             for a in arms:
                 a.step()
+            for e in equipment:
+                e.step()
 
-    for a in arms:
+    for a in arms + equipment:
         a.link.close()
     simulation_app.close()
 

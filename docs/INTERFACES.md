@@ -15,7 +15,10 @@
 | `/robotN/pick_place` | PickPlace | 관제 → 팔 / PICK=0(품목, PoseStamped), PLACE=1(품목, preset) → success |
 | `/vision/detect` | Detect | 관제 → 비전 / 로봇 ID, 품목 → success, `robotN/base_link` 기준 PoseStamped |
 | `/robotN/amcl_pose` | PoseWithCovarianceStamped | 주행 → 관제 상태판 |
-| `/<장비>/equipment_task` | EquipmentTask | 독립 테스트 클라이언트 → fake 서버 / operation, target → success, message 및 phase 피드백 |
+| `/equipment/command` | EquipmentCommand | GUI·CLI → 관제 / 장비 ID, operation(`stop` 포함), target → 수락, 메시지 |
+| `/<장비>/equipment_task` | EquipmentTask | 관제 → 장비 서버(fake 또는 bridge) / operation, target → success, message 및 phase 피드백 |
+
+`/control/status` 의 `equipment[]`(EquipmentState)에 장비별 상태·위치·적재·명령이 들어간다. 장비 상세는 [장비 문서](EQUIPMENT.md).
 
 WorkRequest의 작업장이 비어 있으면 첫 번째 작업장을 선택한다. 로봇 지정이 비어 있으면 자동 배정한다. Nav2에는 로봇별 `navigate_to_pose`를 사용한다. 장비 namespace와 명령은 [장비 문서](EQUIPMENT.md)를 참고한다.
 
@@ -29,6 +32,8 @@ WorkRequest의 작업장이 비어 있으면 첫 번째 작업장을 선택한�
 | Isaac → ROS | `tf`, `tf_static` (각각 `/robotN/tf`, `/robotN/tf_static`) | TFMessage · 프레임 접두사 없음 (`odom` · `base_link` · `laser`) |
 | 팔 서버 → Isaac | `arm_cmd` | String · `"<id> pick <item>"` \| `"<id> place <preset>"` |
 | Isaac → 팔 서버 | `arm_result` | String · `"<id> ok"` \| `"<id> fail <이유>"` |
+| 장비 bridge → Isaac | `/<장비>/equip_cmd` | String · `"<id> <op> [target]"` \| `"<id> stop"` |
+| Isaac → 장비 bridge | `/<장비>/equip_result` | String · `"<id> ok"` \| `"<id> fail <이유>"` \| `"<id> phase <text>"` |
 
 팔 연동 (0.5차 ~): Isaac 은 `repair_interfaces` 를 import 할 수 없어서 팔 동작을 Isaac 이 직접 실행하고, `pick_place_server` 가 PickPlace 액션과 위 문자열 토픽을 번역한다.
 `id` 는 팔 서버가 1 부터 올리는 정수이고 Isaac 은 받은 id 를 그대로 돌려준다. 명령마다 결과는 반드시 하나 (없으면 팔 서버가 `timeout` 파라미터(기본 90 s) 뒤 실패).

@@ -50,3 +50,13 @@ arm:
   grasp_quat: [0.0, 0.927184, 0.374607, 0.0]  # 그리퍼 자세 (w, x, y, z) · '로봇이 보는 방향' 기준 (상엽 테스트에서 로봇이 +x 를 볼 때의 값)
   teleport_drop: 0.03               # teleport 때 공구를 그리퍼 끝에서 얼마나 아래에 둘지 (m)
   step_timeout: 20.0                # 단계 하나 최대 시간 (s) · 넘으면 fail timeout
+
+# ── 장비 (equipment_link.py) · ROS 쪽: ros2 launch repair_equipment fake_equipment.launch.py real:=lift_1,lift_2 ──
+# 키 = repair_common/config/equipment.yaml 의 장비 이름 · 장면에 리프트를 넣은 뒤 경로를 채우고 주석을 푼다 (상엽)
+# equipment:
+#   lift_1: {kind: lift, joint: /World/car_lift/car_lift/LiftPrismaticJoint,
+#            carriage: /World/car_lift/car_lift/car_lift_carriage, heights: {lowered: 0.0, raised: 0.45}}
+#   lift_2: {kind: lift, joint: /World/car_lift_2/car_lift/LiftPrismaticJoint,
+#            carriage: /World/car_lift_2/car_lift/car_lift_carriage, heights: {lowered: 0.0, raised: 0.45}}
+#   forklift: {kind: forklift}      # TODO 상엽 · MOTIONS 에 등록 전엔 not_implemented 로 실패 응답
+#   vehicle:  {kind: vehicle}
