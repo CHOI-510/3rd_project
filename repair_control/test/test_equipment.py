@@ -290,3 +290,75 @@ def test_cancel_before_goal_accepted_is_not_lost(monkeypatch):
     assert c._cancel_pending is False and c._goal is None   # 다음 명령에 남지 않음
     c.client.gh = GoalHandle()
     assert c.send('lower', '', lambda p: None) == (True, 'ok')   # 새 명령은 취소 안 된 채 정상
+
+
+
+def test_estop_pressed_while_checking_ready_blocks_command():
+    """PR #17 리뷰 2차: 준비 확인(ready) 도중 비상정지 → 이미 estop 검사를 통과한 명령이 진행되면 안 됨."""
+    m, made, node = make()
+
+    def ready_then_estop():
+        node.estop = True                                # 확인하는 사이 비상정지
+        return True
+    made['lift_1'].ready = ready_then_estop
+    ok, msg = m.command('lift_1', 'raise')
+    assert not ok and '비상정지' in msg
+    assert made['lift_1'].calls == [] and m.items['lift_1'].state != EquipmentState.BUSY
+
+
+def _client_with(monkeypatch, action_client_cls, **kw):
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, 'rclpy.action', types.SimpleNamespace(ActionClient=action_client_cls))
+    real = sys.modules.get('repair_interfaces.action')
+    monkeypatch.setitem(sys.modules, 'repair_interfaces.action', types.SimpleNamespace(
+        EquipmentTask=types.SimpleNamespace(Goal=lambda: types.SimpleNamespace()),
+        MoveTo=getattr(real, 'MoveTo', object), PickPlace=getattr(real, 'PickPlace', object)))
+    from repair_control.equipment import EquipmentClient
+    return EquipmentClient(node=None, eid='lift_1', cb=None, **kw)
+
+
+def test_goal_accepted_after_timeout_is_cancelled(monkeypatch):
+    """PR #17 리뷰 2차: 수락 응답이 accept_timeout 을 넘겨 오면 그 goal 도 취소돼야 하고, 'stopped' 로 꾸미지 않는다."""
+    class Late:
+        def __init__(self):
+            self.gh = type('GH', (), {'accepted': True, 'cancelled': False,
+                                      'cancel_goal_async': lambda s: setattr(s, 'cancelled', True)})()
+            self.cbs = []
+            self.done_flag = False
+
+        def done(self):
+            return self.done_flag
+
+        def result(self):
+            return self.gh
+
+        def add_done_callback(self, cb):
+            self.cbs.append(cb)
+            if self.done_flag:
+                cb(self)
+
+        def arrive(self):                                # 뒤늦게 수락 도착
+            self.done_flag = True
+            for cb in self.cbs:
+                cb(self)
+
+    late = Late()
+
+    class AC:
+        def __init__(self, *a, **k):
+            pass
+
+        def send_goal_async(self, goal, feedback_callback=None):
+            return late
+
+        def server_is_ready(self):
+            return True
+
+    c = _client_with(monkeypatch, AC, accept_timeout=0.2)
+    c.cancel()                                           # 수락 전 정지도 들어온 상태
+    ok, msg = c.send('raise', '', lambda p: None)
+    assert ok is False and msg != 'stopped' and '수락 응답 없음' in msg   # 정지 확인 전엔 stopped 아님
+    assert not late.gh.cancelled
+    late.arrive()
+    assert late.gh.cancelled                             # 늦게 온 goal 도 바로 취소

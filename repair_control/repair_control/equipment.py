@@ -133,6 +133,8 @@ class EquipmentManager:
         if not e.client.ready():
             return False, f'{e.label}: 장비 서버 없음'
         with self.lock:
+            if self.node.estop:          # 준비 확인하는 사이 비상정지가 눌렸을 수 있음 → 잠금 안에서 다시
+                return False, '비상정지 중'
             if e.busy():
                 return False, f'{e.label}: 실행 중 ({e.command})'
             why = self._blocked(e, op, target)
@@ -224,15 +226,27 @@ class EquipmentManager:
                 e.holding = False
 
     def estop(self):
-        for e in self.items.values():
-            if e.busy():
-                e.client.cancel()
+        """node.estop 을 True 로 바꾼 '뒤' 부른다. 잠금 안에서 모으므로 접수 중이던 명령도
+        (접수가 끝났으면) 여기서 잡히고, (아직이면) 접수 쪽 재확인에서 거절된다."""
+        with self.lock:
+            busy = [e for e in self.items.values() if e.busy()]
+        for e in busy:
+            e.client.cancel()
+
+
+def _cancel_late_goal(fut):
+    try:
+        gh = fut.result()
+    except Exception:
+        return
+    if gh is not None and getattr(gh, 'accepted', False):
+        gh.cancel_goal_async()
 
 
 class EquipmentClient:
     """/<장비>/equipment_task 액션 클라이언트 (블로킹 send · 관제 MultiThreadedExecutor 전제)."""
 
-    def __init__(self, node, eid: str, cb, timeout: float = 300.0):
+    def __init__(self, node, eid: str, cb, timeout: float = 300.0, accept_timeout: float = 5.0):
         from rclpy.action import ActionClient
         from repair_interfaces.action import EquipmentTask
 
@@ -241,6 +255,7 @@ class EquipmentClient:
         self.name = names.ns(eid, names.EQUIPMENT_TASK)
         self.client = ActionClient(node, EquipmentTask, self.name, callback_group=cb)
         self.timeout = timeout
+        self.accept_timeout = accept_timeout
         self._goal = None
         self._lock = threading.Lock()
         self._cancel_pending = False      # goal 수락 전에 들어온 stop · 비상정지 (핸들 받는 즉시 전달)
@@ -261,10 +276,14 @@ class EquipmentClient:
         goal = self._Goal()
         goal.operation, goal.target = op, target
         try:
-            gh = wait_future(self.client.send_goal_async(
-                goal, feedback_callback=lambda f: on_phase(f.feedback.phase)), 5.0)
-            if gh is None or not gh.accepted:
-                return False, 'stopped' if self._cancel_pending else f'{self.name} goal 거절'
+            fut = self.client.send_goal_async(goal, feedback_callback=lambda f: on_phase(f.feedback.phase))
+            gh = wait_future(fut, self.accept_timeout)
+            if gh is None:
+                # 수락 응답이 늦음 → 포기하되, 나중에라도 수락되면 그 goal 을 바로 취소 (장비가 혼자 움직이지 않게)
+                fut.add_done_callback(_cancel_late_goal)
+                return False, f'수락 응답 없음 ({self.accept_timeout:.0f}s) · 늦게 수락되면 취소'
+            if not gh.accepted:
+                return False, f'{self.name} goal 거절'
             with self._lock:
                 self._goal = gh
                 pending = self._cancel_pending
