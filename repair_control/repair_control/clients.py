@@ -66,7 +66,7 @@ class RobotHandle:
         return m
 
     # ── 명령 (블로킹)
-    def move_to(self, location: str, timeout: float = 180.0) -> bool:
+    def move_to(self, location: str, timeout: float = 300.0) -> bool:
         x, y, yaw = location_xyyaw(self.locs, location)
         goal = MoveTo.Goal()
         goal.x, goal.y, goal.yaw = x, y, yaw
