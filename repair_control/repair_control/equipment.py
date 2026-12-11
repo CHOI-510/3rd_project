@@ -1,4 +1,4 @@
-"""장비 수동 조작 (리프트 1 · 2 · 지게차 · 차량) · equipment.yaml.
+"""장비 수동 조작 (리프트 1 · 2 · 지게차 · 차량 여러 대) · 정비구역 상태 · equipment.yaml.
 
 GUI · CLI → /equipment/command → 여기서 검사 → /<장비>/equipment_task (EquipmentTask 액션).
 로봇 시나리오와는 별개다 (1차: 작업자가 버튼으로 조작 · 2차 이후 시나리오에 묶을지 결정).
@@ -6,15 +6,17 @@ GUI · CLI → /equipment/command → 여기서 검사 → /<장비>/equipment_t
 - 장비마다 동시에 명령 1개. 실행 중이면 거절, stop 은 진행 중 명령 취소.
 - 비상정지면 진행 중 명령을 모두 취소하고 새 명령을 거절한다.
 - 안전 규칙
-    차량 입출고: 그 리프트가 내려가 있고(lowered) 멈춰 있을 때만 · 입고는 차가 밖에 있을 때 · 출고는 그 리프트에 있을 때
-    리프트: 차량이 그 리프트로 드나드는 중이면 못 움직임
+    차량 입고(주차 자리 → 리프트): 리프트가 내려가 있고(lowered) 멈춰 있을 때 · 그 정비구역에 다른 차가 없을 때
+    차량 출고(리프트 → 주차 자리): 리프트가 내려가 있고 멈춰 있을 때 · 그 구역 정비 작업이 끝났을 때 · 주차 자리가 비었을 때
+    리프트: 차가 그 리프트로 드나드는 중이면 못 움직임
     지게차: 빈손일 때만 꺼내기(pick) · 들고 있을 때만 내려놓기(place)
+- 정비구역(BayState): 작업장(locations.yaml workplaces) ↔ 리프트(workplaces.*.lift) · 차량 · 진행 중 작업을 묶어 보여준다.
 - 위치 · 화물 상태는 '성공한 명령'으로 관제가 기억한다 (장비 서버가 실제 상태를 확인한 뒤 성공을 돌려주는 계약).
 """
 import threading
 import time
 
-from repair_interfaces.msg import EquipmentState
+from repair_interfaces.msg import BayState, EquipmentState
 
 STOP = 'stop'
 
@@ -28,7 +30,7 @@ class Equipment:
         self.home = cfg.get('home', '')
         self.client = client
         self.state = EquipmentState.IDLE
-        self.position = cfg.get('start') or {'lift': 'lowered', 'vehicle': 'outside'}.get(self.kind, self.home)
+        self.position = cfg.get('start') or {'lift': 'lowered'}.get(self.kind, self.home)
         self.holding = False
         self.command = ''
         self.op, self.target = '', ''
@@ -51,14 +53,61 @@ class Equipment:
 
 
 class EquipmentManager:
-    def __init__(self, node, cfg: dict, make_client):
-        """make_client(equipment_id) → send(op, target, on_phase) -> (ok, msg) · cancel() · ready() 를 가진 객체."""
+    def __init__(self, node, cfg: dict, make_client, bays: dict = None):
+        """make_client(equipment_id) → send(op, target, on_phase) -> (ok, msg) · cancel() · ready() 를 가진 객체.
+        bays: {작업장: 리프트 id} (locations.yaml workplaces.*.lift)."""
         self.node = node
         self.lock = threading.Lock()
         self.items = {eid: Equipment(eid, c or {}, make_client(eid)) for eid, c in (cfg.get('equipment') or {}).items()}
+        self.parking = list(cfg.get('parking') or [])
+        self.bays = dict(bays or {})
 
     def to_msgs(self):
         return [e.to_msg() for e in self.items.values()]
+
+    # ── 정비구역
+    def _vehicles(self):
+        return [v for v in self.items.values() if v.kind == 'vehicle']
+
+    def vehicle_at(self, place: str):
+        """그 자리(리프트 · 주차)에 있거나 그리로 오는 차 · 없으면 None."""
+        for v in self._vehicles():
+            if v.position == place or (v.busy() and v.target == place):
+                return v
+        return None
+
+    def active_task(self, workplace: str) -> str:
+        tasks = getattr(self.node, 'tasks', None)
+        for t in list(getattr(tasks, 'tasks', {}).values()):
+            if t.workplace == workplace and not t.finished():
+                return t.id
+        return ''
+
+    def bay_vehicle(self, workplace: str) -> str:
+        """작업장에 들어와 '서 있는' 차 (드나드는 중이면 '')."""
+        v = self.vehicle_at(self.bays.get(workplace, ''))
+        return v.id if v and not v.busy() else ''
+
+    def bay_msgs(self):
+        out = []
+        for wp, lift_id in self.bays.items():
+            lift = self.items.get(lift_id)
+            v = self.vehicle_at(lift_id)
+            m = BayState()
+            m.workplace, m.lift_id = wp, lift_id
+            m.lift_position = lift.position if lift else ''
+            m.vehicle_id = v.id if v else ''
+            m.task_id = self.active_task(wp)
+            if v and v.busy():
+                m.state = BayState.MOVING
+            elif m.task_id:
+                m.state = BayState.IN_SERVICE
+            elif v:
+                m.state = BayState.PARKED
+            else:
+                m.state = BayState.EMPTY
+            out.append(m)
+        return out
 
     # ── 명령
     def command(self, eid: str, op: str, target: str = ''):
@@ -103,18 +152,29 @@ class EquipmentManager:
     def _blocked(self, e, op, target):
         """안전 규칙 위반 이유 · 없으면 None. lock 안에서 부른다."""
         if e.kind == 'vehicle':
-            lift = self.items.get(target)
-            if lift is None:
-                return f'{target} 리프트 없음'
+            lift_id = target if op == 'enter' else e.position
+            lift = self.items.get(lift_id)
+            if op == 'enter' and lift is not None and e.position in self.items:
+                return f'이미 {e.position} 에 있음'
+            if lift is None or lift.kind != 'lift':
+                return f'리프트에 있지 않음 (지금 {e.position})' if op == 'exit' else f'{target} 리프트 없음'
             if lift.busy() or lift.position != 'lowered':
                 return f'{lift.label} 이 내려가 있지 않음 ({lift.position})'
-            if op == 'enter' and e.position != 'outside':
-                return f'이미 {e.position} 에 있음'
-            if op == 'exit' and e.position != target:
-                return f'{target} 에 없음 (지금 {e.position})'
+            if op == 'enter':
+                other = self.vehicle_at(lift_id)
+                if other is not None and other is not e:
+                    return f'{lift.label} 에 이미 {other.label}'
+            if op == 'exit':
+                wp = next((w for w, l in self.bays.items() if l == lift_id), '')
+                task = self.active_task(wp) if wp else ''
+                if task:
+                    return f'{task} 정비 진행 중 · 작업이 끝난 뒤 출고'
+                other = self.vehicle_at(target)
+                if other is not None and other is not e:
+                    return f'{target} 에 이미 {other.label}'
         if e.kind == 'lift':
-            for v in self.items.values():
-                if v.kind == 'vehicle' and v.busy() and v.target == e.id:
+            for v in self._vehicles():
+                if v.busy() and (v.target == e.id or v.position == e.id):
                     return f'{v.label} 이 드나드는 중'
         if e.kind == 'forklift':
             if op == 'pick' and e.holding:
@@ -155,7 +215,7 @@ class EquipmentManager:
         if e.kind == 'lift':
             e.position = 'raised' if op == 'raise' else 'lowered'
         elif e.kind == 'vehicle':
-            e.position = target if op == 'enter' else 'outside'
+            e.position = target
         elif e.kind == 'forklift':
             e.position = e.home if op == 'home' else target
             if op == 'pick':

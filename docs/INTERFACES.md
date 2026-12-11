@@ -18,7 +18,7 @@
 | `/equipment/command` | EquipmentCommand | GUI·CLI → 관제 / 장비 ID, operation(`stop` 포함), target → 수락, 메시지 |
 | `/<장비>/equipment_task` | EquipmentTask | 관제 → 장비 서버(fake 또는 bridge) / operation, target → success, message 및 phase 피드백 |
 
-`/control/status` 의 `equipment[]`(EquipmentState)에 장비별 상태·위치·적재·명령이 들어간다. 장비 상세는 [장비 문서](EQUIPMENT.md).
+`/control/status` 의 `equipment[]`(EquipmentState)에 장비별 상태·위치·적재·명령이, `bays[]`(BayState)에 정비구역별 차량·리프트·작업이 들어간다. 장비 상세는 [장비 문서](EQUIPMENT.md).
 
 WorkRequest의 작업장이 비어 있으면 첫 번째 작업장을 선택한다. 로봇 지정이 비어 있으면 자동 배정한다. Nav2에는 로봇별 `navigate_to_pose`를 사용한다. 장비 namespace와 명령은 [장비 문서](EQUIPMENT.md)를 참고한다.
 

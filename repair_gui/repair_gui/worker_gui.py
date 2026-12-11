@@ -18,7 +18,7 @@ import rclpy
 from PyQt5 import QtCore, QtGui, QtWidgets
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from repair_interfaces.msg import EquipmentState, ItemRequest, RobotState, SystemStatus, TaskState
+from repair_interfaces.msg import BayState, EquipmentState, ItemRequest, RobotState, SystemStatus, TaskState
 from repair_interfaces.srv import EquipmentCommand, InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
 from std_srvs.srv import SetBool
 
@@ -36,6 +36,11 @@ EQUIP_STATE = {
     EquipmentState.IDLE: ('대기', '#2e9d5b'), EquipmentState.BUSY: ('동작 중', '#2f6fb2'),
     EquipmentState.FAILED: ('실패', '#c8423b'), EquipmentState.OFFLINE: ('연결 없음', '#6b7a8c'),
 }
+BAY_STATE = {
+    BayState.EMPTY: ('차 없음', '#6b7a8c'), BayState.PARKED: ('차 있음', '#2e9d5b'),
+    BayState.IN_SERVICE: ('정비 중', '#d79a1e'), BayState.MOVING: ('입출고 중', '#2f6fb2'),
+}
+POS_LABEL = {'lowered': '내려감', 'raised': '올라감', 'moving': '움직이는 중', 'unknown': '확인 필요'}
 OP_LABEL = {'raise': '올리기', 'lower': '내리기', 'goto': '부르기', 'pick': '꺼내기', 'place': '내려놓기',
             'home': '복귀', 'enter': '입고', 'exit': '출고'}
 TASK_STATE = {
@@ -171,17 +176,23 @@ class MainWindow(QtWidgets.QMainWindow):
         for eid, c in (load_equipment().get('equipment') or {}).items():
             row = QtWidgets.QHBoxLayout()
             ops = c.get('ops') or {}
+            per_op = c.get('kind') == 'vehicle'          # 차량: 입고(리프트) · 출고(주차 자리) 대상이 달라서 버튼마다 선택
             targets = []
             for t in ops.values():
                 targets += [x for x in (t or []) if x not in targets]
             combo = None
-            if targets:
+            if targets and not per_op:
                 combo = QtWidgets.QComboBox()
                 combo.addItems(targets)
                 row.addWidget(combo, 2)
             for op in ops:
+                cb = combo
+                if per_op and ops[op]:
+                    cb = QtWidgets.QComboBox()
+                    cb.addItems(ops[op])
+                    row.addWidget(cb, 1)
                 b = QtWidgets.QPushButton(OP_LABEL.get(op, op))
-                b.clicked.connect(lambda _, e=eid, o=op, cb=combo, need=bool(ops[op]):
+                b.clicked.connect(lambda _, e=eid, o=op, cb=cb, need=bool(ops[op]):
                                   self.on_equipment(e, o, cb.currentText() if (cb and need) else ''))
                 row.addWidget(b, 1)
             b = QtWidgets.QPushButton('정지')
@@ -218,6 +229,12 @@ class MainWindow(QtWidgets.QMainWindow):
         gl = QtWidgets.QVBoxLayout(g)
         self.robot_table = _table(['로봇', '상태', '배터리', '위치', '작업'])
         gl.addWidget(self.robot_table)
+        right.addWidget(g, 1)
+
+        g = QtWidgets.QGroupBox('정비구역')
+        gl = QtWidgets.QVBoxLayout(g)
+        self.bay_table = _table(['구역', '상태', '차량', '리프트', '작업'])
+        gl.addWidget(self.bay_table)
         right.addWidget(g, 1)
 
         g = QtWidgets.QGroupBox('장비 상태')
@@ -326,6 +343,15 @@ class MainWindow(QtWidgets.QMainWindow):
                                    _cell(e.position or '-'), _cell('적재' if e.holding else '-'),
                                    _cell(detail or '-')]):
                 self.equip_table.setItem(i, j, c)
+
+        bays = list(getattr(s, 'bays', []))
+        self.bay_table.setRowCount(len(bays))
+        for i, b in enumerate(bays):
+            text, color = BAY_STATE.get(b.state, (str(b.state), None))
+            for j, c in enumerate([_cell(b.workplace, bold=True), _cell(text, color, True), _cell(b.vehicle_id or '-'),
+                                   _cell(POS_LABEL.get(b.lift_position, b.lift_position or '-')),
+                                   _cell(b.task_id or '-')]):
+                self.bay_table.setItem(i, j, c)
 
         sel = self.task_table.currentRow()
         tasks = list(reversed(s.tasks))

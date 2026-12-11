@@ -87,8 +87,14 @@ def test_equipment_config():
         assert v.get('ops'), k
         assert 'stop' not in v['ops'], f'{k}: stop 은 관제 공통 명령'
         if v['kind'] == 'vehicle':
-            for op in ('enter', 'exit'):
-                assert set(v['ops'][op]) <= lifts, f'{k}.{op}: 리프트 이름만'
-            assert v.get('start', 'outside') in lifts | {'outside'}, f'{k}.start'
+            parking = set(load_equipment().get('parking') or [])
+            assert set(v['ops']['enter']) <= lifts, f'{k}.enter: 리프트 이름만'
+            assert set(v['ops']['exit']) <= parking, f'{k}.exit: 주차 자리 이름만'
+            assert v.get('start') in lifts | parking, f'{k}.start'
+    starts = [v['start'] for v in eq.values() if v['kind'] == 'vehicle']
+    assert len(starts) == len(set(starts)), '차량 시작 위치가 겹침'
+    for wp, d in LOCS['workplaces'].items():
+        if d.get('lift'):
+            assert d['lift'] in lifts, f'{wp}: lift {d["lift"]} 가 equipment.yaml 리프트가 아님'
         if v['kind'] == 'forklift':
             assert v.get('home'), k

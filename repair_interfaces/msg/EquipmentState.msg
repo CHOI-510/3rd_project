@@ -8,7 +8,7 @@ string equipment_id # "lift_1" "lift_2" "forklift" "vehicle"
 string label        # 화면 표시 이름
 string kind         # lift | forklift | vehicle
 uint8 state
-string position     # lift: lowered | raised | moving · forklift: 마지막 장소 · vehicle: outside | lift_1 | lift_2
+string position     # lift: lowered | raised | moving | unknown · forklift: 마지막 장소 · vehicle: parking_N | lift_N
 bool holding        # 지게차가 화물을 들고 있는지
 string command      # 실행 중 · 마지막 명령 ("raise", "pick tire_rack")
 string phase        # 장비 서버 피드백

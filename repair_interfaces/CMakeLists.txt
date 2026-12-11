@@ -15,6 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/InventoryItem.msg"
   "msg/EventEntry.msg"
   "msg/EquipmentState.msg"
+  "msg/BayState.msg"
   "msg/SystemStatus.msg"
   "srv/WorkRequest.srv"
   "srv/WorkDone.srv"

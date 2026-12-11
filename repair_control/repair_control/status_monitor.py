@@ -40,6 +40,7 @@ class StatusMonitor:
         msg.locations = self._locations()
         msg.inventory = n.inventory.to_msgs()
         msg.equipment = n.equipment.to_msgs()
+        msg.bays = n.equipment.bay_msgs()
         msg.events = [EventEntry(stamp=float(e['ts']), level=e['level'], robot_id=e['robot_id'] or '',
                                  task_id=e['task_id'] or '', message=e['message']) for e in list(n.events.recent)]
         st = self._get_stats()

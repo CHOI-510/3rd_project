@@ -1,3 +1,5 @@
+> **12/12 이후 이 폴더는 초안 기록.** 실제 계약 · 구현은 [docs/EQUIPMENT.md](../../../docs/EQUIPMENT.md) · `equipment_link.py` · `lift_setup.py` · `repair_common/config/equipment.yaml`.
+
 # Optional equipment (Isaac owner)
 
 Not loaded by run_sim.py yet. Fill equipment.yaml after inspecting USD joints.

@@ -29,15 +29,17 @@ locations:
 
 # 작업장 → 부품을 두는 트레이 · 정비 중 로봇이 기다리는 대기 칸 (park)
 workplaces:
-  lift_1: {tray: lift_1_tray, park: [lift_1_park_1, lift_1_park_2]}
-  lift_2: {tray: lift_2_tray, park: [lift_2_park_1, lift_2_park_2]}
+  lift_1: {tray: lift_1_tray, park: [lift_1_park_1, lift_1_park_2], lift: lift_1}   # lift = equipment.yaml 의 리프트
+  lift_2: {tray: lift_2_tray, park: [lift_2_park_1, lift_2_park_2], lift: lift_2}
 
 # 운반 후 로봇 처리
 #   stay   : 작업장 대기 칸에서 WAITING → 정비 완료 시 같은 로봇이 회수 (원래 설계 · 1차)
 #   return : 트레이에 두고 충전소 복귀 → 정비 완료 때 비어 있는 로봇을 새로 배정 (0.5차 축소판)
 #   회수할 게 없는 품목(재고 소모품)을 나른 로봇은 stay 여도 바로 복귀한다
+#   require_vehicle: true  → 차량이 들어와 있는 정비구역에만 작업 요청 가능 (2차 · 1차는 false)
 scenario:
   after_deliver: stay
+  require_vehicle: false
 
 # 품목 → 가지러 갈 곳 · 놓는 자세 · 작업 후 처리
 #   return_item : 정비 후 회수할 품목 (부품A 를 가져왔으면 폐부품을 회수)

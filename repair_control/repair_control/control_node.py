@@ -76,8 +76,9 @@ class ControlNode(Node):
         for r in self.robots.values():
             self.reservations.try_acquire(r.home, r.id)
         self.mover = make_backend(self.declare_parameter('move_backend', 'reservations').value, self)
-        self.equipment = EquipmentManager(self, load_equipment(),
-                                          lambda eid: EquipmentClient(self, eid, self.cb))
+        self.equipment = EquipmentManager(
+            self, load_equipment(), lambda eid: EquipmentClient(self, eid, self.cb),
+            bays={wp: c['lift'] for wp, c in self.locs['workplaces'].items() if c.get('lift')})
         self.monitor = StatusMonitor(self, self.cb)
 
         self.create_service(WorkRequest, names.WORK_REQUEST, self.on_work_request, callback_group=self.cb)
@@ -129,6 +130,8 @@ class ControlNode(Node):
         lack = self.inventory.lacking(items)
         if lack:
             return f'재고 부족: {lack}'
+        if (self.locs.get('scenario') or {}).get('require_vehicle') and not self.equipment.bay_vehicle(workplace):
+            return f'{workplace} 에 차량 없음 · 먼저 입고'
         return None
 
     @safe

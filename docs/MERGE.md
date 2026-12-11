@@ -55,6 +55,12 @@ ros2 run repair_control cli request driver --robots robot1             # 또는 
 
 ---
 
+## 2차 준비 (12/15 ~) · 관제 쪽은 미리 해 둠
+
+- 장비 수동 조작 (리프트 1 · 2 · 지게차 · 차량 2대) · 정비구역 상태 · 차량 입출고 규칙 · `require_vehicle` → [장비 문서](EQUIPMENT.md)
+- Isaac 쪽 남은 것 (상엽): 지게차 `ForkliftMotion` · 차량 `VehicleMotion` · 건물 밖 주차 자리 `parking_1 · 2` 좌표
+- 그다음: 입고 → 리프트 → 작업 → 출고를 자동으로 이을지, Open-RMF (lift · door) 로 붙일지
+
 ## 0.5차 (12/11) · robot1 한 대 · 완료 (기록)
 
 시나리오: GUI 에서 드라이버 요청 → 공구정리대에서 집어 작업장 트레이에 놓고 복귀 → 정비 완료 → 트레이에서 집어 공구정리대에 놓고 복귀.

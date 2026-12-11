@@ -40,9 +40,12 @@ def _install_stubs():
     class EquipmentState(Msg):
         IDLE, BUSY, FAILED, OFFLINE = range(4)
 
+    class BayState(Msg):
+        EMPTY, PARKED, IN_SERVICE, MOVING = range(4)
+
     mod('repair_interfaces')
     mod('repair_interfaces.msg', RobotState=RobotState, TaskState=TaskState, LocationState=LocationState,
-        EquipmentState=EquipmentState, ItemRequest=Msg, InventoryItem=Msg, SystemStatus=Msg, EventEntry=Msg)
+        EquipmentState=EquipmentState, BayState=BayState, ItemRequest=Msg, InventoryItem=Msg, SystemStatus=Msg, EventEntry=Msg)
     mod('repair_interfaces.action', MoveTo=Msg, PickPlace=Msg, EquipmentTask=Msg)
     mod('repair_interfaces.srv', Detect=Msg, WorkRequest=Msg, WorkDone=Msg, Summon=Msg, InventoryAdjust=Msg, TaskCancel=Msg,
         EquipmentCommand=Msg)

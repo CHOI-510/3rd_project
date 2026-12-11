@@ -59,4 +59,5 @@ equipment:
   lift_1: {kind: lift, spawn: {station: /World/Station1, car: true, car_placeholder: /World/Car1}}   # 차량(Sonata) 올린 상태
   lift_2: {kind: lift, spawn: {station: /World/Station2}}
   # forklift: {kind: forklift}      # TODO 상엽 · equipment_link.MOTIONS 에 등록 전엔 not_implemented 로 실패 응답
-  # vehicle:  {kind: vehicle}
+  # car_1:    {kind: vehicle}      # TODO 상엽 · 2차: enter lift_N (건물 밖 주차 → 리프트 위) · exit parking_N (→ 건물 밖)
+  # car_2:    {kind: vehicle}      #   lift_1 의 Sonata = car_1 (equipment.yaml car_1.start: lift_1 과 맞춤)

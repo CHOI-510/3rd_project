@@ -2,9 +2,9 @@
 import threading
 
 from fakes import _Log, wait_until
-from repair_interfaces.msg import EquipmentState
+from repair_interfaces.msg import BayState, EquipmentState
 
-from repair_common.config_loader import load_equipment
+from repair_common.config_loader import load_equipment, load_locations
 from repair_control.equipment import EquipmentManager
 
 
@@ -38,10 +38,22 @@ class FakeClient:
         return self.ok, 'ok' if self.ok else 'fail'
 
 
+class Task:
+    def __init__(self, tid, wp, done=False):
+        self.id, self.workplace, self.done = tid, wp, done
+
+    def finished(self):
+        return self.done
+
+
 class Node:
     def __init__(self):
         self.estop = False
         self.events = _Log()
+        self.tasks = type('TM', (), {'tasks': {}})()
+
+
+BAYS = {wp: c['lift'] for wp, c in load_locations()['workplaces'].items()}
 
 
 def make(**clients):
@@ -51,21 +63,29 @@ def make(**clients):
     def factory(eid):
         made[eid] = clients.get(eid) or FakeClient()
         return made[eid]
-    return EquipmentManager(node, load_equipment(), factory), made, node
+    return EquipmentManager(node, load_equipment(), factory, BAYS), made, node
+
+
+def place(m, **where):
+    """차량 위치 바로 지정 (테스트 준비용)."""
+    for vid, pos in where.items():
+        m.items[vid].position = pos
 
 
 def idle(m, eid):
     return lambda: m.items[eid].state == EquipmentState.IDLE
 
 
-def test_config_has_two_lifts_forklift_vehicle():
+def test_config_has_lifts_forklift_and_cars():
     m, _, _ = make()
-    assert set(m.items) == {'lift_1', 'lift_2', 'forklift', 'vehicle'}
+    assert {'lift_1', 'lift_2', 'forklift', 'car_1', 'car_2'} <= set(m.items)
     assert [s.equipment_id for s in m.to_msgs()] == list(m.items)
+    assert m.parking == ['parking_1', 'parking_2']
 
 
 def test_lift_raise_lower_updates_position():
     m, c, _ = make()
+    place(m, car_1='parking_1', car_2='parking_2')
     ok, _ = m.command('lift_1', 'raise')
     assert ok and wait_until(idle(m, 'lift_1'))
     assert m.items['lift_1'].position == 'raised' and c['lift_1'].calls == [('raise', '')]
@@ -79,41 +99,82 @@ def test_bad_names_and_targets_are_rejected():
     assert not m.command('lift_3', 'raise')[0]
     assert not m.command('lift_1', 'fly')[0]
     assert not m.command('forklift', 'goto', 'moon')[0]
-    assert not m.command('vehicle', 'enter', '')[0]
+    assert not m.command('car_1', 'enter', '')[0]
+    assert not m.command('car_1', 'exit', 'lift_2')[0]                    # 출고 target 은 주차 자리
 
 
-def test_vehicle_starts_where_config_says():
+def test_cars_start_where_config_says():
     m, _, _ = make()
-    assert m.items['vehicle'].position == load_equipment()['equipment']['vehicle'].get('start', 'outside')
+    cfg = load_equipment()['equipment']
+    for vid in ('car_1', 'car_2'):
+        assert m.items[vid].position == cfg[vid]['start']
 
 
-def test_vehicle_needs_lowered_lift_and_tracks_position():
+def test_enter_and_exit_rules():
     m, _, _ = make()
-    m.items['vehicle'].position = 'outside'
+    place(m, car_1='parking_1', car_2='parking_2')
     assert m.command('lift_1', 'raise')[0] and wait_until(idle(m, 'lift_1'))
-    ok, msg = m.command('vehicle', 'enter', 'lift_1')
+    ok, msg = m.command('car_1', 'enter', 'lift_1')
     assert not ok and '내려가 있지 않음' in msg                            # 올라간 리프트로는 입고 불가
     assert m.command('lift_1', 'lower')[0] and wait_until(idle(m, 'lift_1'))
-    assert m.command('vehicle', 'enter', 'lift_1')[0] and wait_until(idle(m, 'vehicle'))
-    assert m.items['vehicle'].position == 'lift_1'
-    assert not m.command('vehicle', 'enter', 'lift_2')[0]                 # 이미 들어와 있음
-    assert not m.command('vehicle', 'exit', 'lift_2')[0]                  # 거기 없음
-    assert m.command('vehicle', 'exit', 'lift_1')[0] and wait_until(idle(m, 'vehicle'))
-    assert m.items['vehicle'].position == 'outside'
+    assert m.command('car_1', 'enter', 'lift_1')[0] and wait_until(idle(m, 'car_1'))
+    assert m.items['car_1'].position == 'lift_1'
+    ok, msg = m.command('car_2', 'enter', 'lift_1')
+    assert not ok and '이미' in msg                                        # 한 구역에 한 대
+    assert not m.command('car_1', 'enter', 'lift_2')[0]                   # 이미 리프트에 있음
+    ok, msg = m.command('car_1', 'exit', 'parking_2')
+    assert not ok and 'car_2' not in msg and '이미' in msg                 # 주차 자리 차 있음
+    assert m.command('car_1', 'exit', 'parking_1')[0] and wait_until(idle(m, 'car_1'))
+    assert m.items['car_1'].position == 'parking_1'
+    assert not m.command('car_1', 'exit', 'parking_1')[0]                 # 리프트에 없음
 
 
-def test_lift_cannot_move_while_vehicle_drives_in():
+def test_lift_cannot_move_while_car_drives_in_or_out():
     car = FakeClient(hold=True)
-    m, _, _ = make(vehicle=car)
-    m.items['vehicle'].position = 'outside'
-    assert m.command('vehicle', 'enter', 'lift_1')[0]
+    m, _, _ = make(car_1=car)
+    place(m, car_1='parking_1', car_2='parking_2')
+    assert m.command('car_1', 'enter', 'lift_1')[0]
     assert wait_until(lambda: car.calls)
     ok, msg = m.command('lift_1', 'raise')
     assert not ok and '드나드는 중' in msg
     assert m.command('lift_2', 'raise')[0]                                # 다른 리프트는 됨
     car.release()
-    assert wait_until(idle(m, 'vehicle'))
-    assert m.command('lift_1', 'raise')[0]
+    assert wait_until(idle(m, 'car_1'))
+    car.gate.clear()
+    assert m.command('car_1', 'exit', 'parking_1')[0]                     # 나가는 중에도
+    assert wait_until(lambda: len(car.calls) == 2)
+    assert not m.command('lift_1', 'raise')[0]
+    car.release()
+
+
+def test_no_exit_while_task_in_service():
+    m, _, node = make()
+    place(m, car_1='lift_1', car_2='parking_2')
+    node.tasks.tasks['T001'] = Task('T001', 'lift_1')
+    ok, msg = m.command('car_1', 'exit', 'parking_1')
+    assert not ok and 'T001' in msg
+    node.tasks.tasks['T001'].done = True
+    assert m.command('car_1', 'exit', 'parking_1')[0]
+
+
+def test_bay_states():
+    car = FakeClient(hold=True)
+    m, _, node = make(car_2=car)
+    place(m, car_1='lift_1', car_2='parking_1')
+    bays = {b.workplace: b for b in m.bay_msgs()}
+    assert bays['lift_1'].state == BayState.PARKED and bays['lift_1'].vehicle_id == 'car_1'
+    assert bays['lift_2'].state == BayState.EMPTY and bays['lift_2'].lift_position == 'lowered'
+    assert m.bay_vehicle('lift_1') == 'car_1' and m.bay_vehicle('lift_2') == ''
+    node.tasks.tasks['T002'] = Task('T002', 'lift_1')
+    assert {b.workplace: b for b in m.bay_msgs()}['lift_1'].state == BayState.IN_SERVICE
+    assert m.command('car_2', 'enter', 'lift_2')[0]
+    assert wait_until(lambda: car.calls)
+    b2 = {b.workplace: b for b in m.bay_msgs()}['lift_2']
+    assert b2.state == BayState.MOVING and b2.vehicle_id == 'car_2'
+    assert m.bay_vehicle('lift_2') == ''                                  # 들어오는 중엔 아직 없음
+    car.release()
+    assert wait_until(idle(m, 'car_2'))
+    assert m.bay_vehicle('lift_2') == 'car_2'
 
 
 def test_forklift_call_pick_place_home():
@@ -137,7 +198,8 @@ def test_one_command_at_a_time_and_stop():
     assert m.command('lift_1', 'stop')[0] and lift.cancelled
     assert wait_until(lambda: m.items['lift_1'].state == EquipmentState.FAILED)
     assert m.items['lift_1'].position == 'unknown'                        # 중간에 멈춤 → 확인 필요
-    assert not m.command('vehicle', 'enter', 'lift_1')[0]                 # 확인 전엔 입고 불가
+    place(m, car_1='parking_1')
+    assert not m.command('car_1', 'enter', 'lift_1')[0]                   # 확인 전엔 입고 불가
 
 
 def test_estop_cancels_and_blocks():

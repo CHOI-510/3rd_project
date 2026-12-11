@@ -140,7 +140,7 @@ class LiftMotion:
         self.goal = None
 
 
-MOTIONS = {'lift': LiftMotion}
+MOTIONS = {'lift': LiftMotion}      # TODO(상엽 · 2차): 'forklift': ForkliftMotion, 'vehicle': VehicleMotion
 
 
 def spawn_equipment(cfg_equipment: dict):
@@ -161,7 +161,7 @@ def spawn_equipment(cfg_equipment: dict):
             ok[eid] = ec
         except Exception as ex:
             print(f'[equipment] {eid} 배치 실패 → 이 장비는 끔: {ex}')
-    return ok      # TODO(상엽): 'forklift': ForkliftMotion, 'vehicle': VehicleMotion
+    return ok
 
 
 class EquipmentRunner:
