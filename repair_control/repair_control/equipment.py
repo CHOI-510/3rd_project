@@ -12,6 +12,7 @@ GUI · CLI → /equipment/command → 여기서 검사 → /<장비>/equipment_t
 - 위치 · 화물 상태는 '성공한 명령'으로 관제가 기억한다 (장비 서버가 실제 상태를 확인한 뒤 성공을 돌려주는 계약).
 """
 import threading
+import time
 
 from repair_interfaces.msg import EquipmentState
 
@@ -27,7 +28,7 @@ class Equipment:
         self.home = cfg.get('home', '')
         self.client = client
         self.state = EquipmentState.IDLE
-        self.position = {'lift': 'lowered', 'vehicle': 'outside'}.get(self.kind, self.home)
+        self.position = cfg.get('start') or {'lift': 'lowered', 'vehicle': 'outside'}.get(self.kind, self.home)
         self.holding = False
         self.command = ''
         self.op, self.target = '', ''
@@ -125,10 +126,18 @@ class EquipmentManager:
     def _run(self, e, op, target):
         def on_phase(p):
             e.phase = p
+        t0 = time.time()
         try:
             ok, msg = e.client.send(op, target, on_phase)
         except Exception as ex:                       # 장비 문제로 관제가 멈추면 안 된다
             ok, msg = False, f'내부 오류: {ex}'
+        db = getattr(self.node, 'db', None)
+        if db is not None:
+            result = 'SUCCESS' if ok else ('STOPPED' if msg in ('stopped', 'CANCELED', 'FAKE_CANCELED') else 'FAILED')
+            try:
+                db.equipment_done(e.id, op, target, result, msg or '', t0, time.time())
+            except Exception as ex:                   # DB 문제로 관제가 멈추면 안 된다
+                self.node.events.error(f'장비 이력 DB 기록 실패: {ex}')
         with self.lock:
             e.message = msg or ''
             if ok:

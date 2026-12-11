@@ -8,6 +8,7 @@
 # 모든 장비 공통으로 관제가 stop (진행 중 명령 취소) 을 받는다.
 # 안전 규칙(관제가 검사): 차량 입출고는 그 리프트가 내려가 있고 멈춰 있을 때만 ·
 #   차량이 드나드는 중인 리프트는 못 움직임 · 지게차는 들고 있을 때만 내려놓기, 빈손일 때만 꺼내기
+# start: 관제를 켤 때 가정하는 위치 (없으면 리프트 lowered · 차량 outside · 지게차 home)
 
 equipment:
   lift_1:
@@ -30,6 +31,7 @@ equipment:
   vehicle:
     label: 차량
     kind: vehicle
+    start: lift_1          # 관제 시작 시 가정하는 위치 · Isaac sim_config 의 lift_1 spawn car: true 와 맞춤 (outside | lift_1 | lift_2)
     ops:
       enter: [lift_1, lift_2]
       exit:  [lift_1, lift_2]

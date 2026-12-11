@@ -114,15 +114,19 @@ class RobotArm:
 def main():
     cfg = load_config()
     world = spawn_world(cfg)                 # 환경 · 로봇 · 품목 (spawn_from_config: false 면 env_usd 만)
+    equip_cfg = {}
+    if cfg.get('equipment'):                 # 리프트 등 장비는 Play 전에 장면에 불러온다 (equipment_link · lift_setup)
+        from equipment_link import spawn_equipment
+        equip_cfg = spawn_equipment(cfg['equipment'])
     if cfg.get('build_graphs', False):
         for robot in cfg['robots']:
             build_robot_graph(robot, cfg)    # 로봇별 ROS2 Bridge OmniGraph (namespace 적용)
     world.reset()
     arms = [RobotArm(world, r, cfg) for r in cfg['robots']]
     equipment = []
-    if cfg.get('equipment'):                 # 리프트 · 지게차 · 차량 (equipment_link.py · sim_config 의 equipment)
+    if equip_cfg:                            # 리프트 · 지게차 · 차량 명령 수신 (/<장비>/equip_cmd)
         from equipment_link import EquipmentRunner
-        equipment = [EquipmentRunner(eid, ec) for eid, ec in cfg['equipment'].items()]
+        equipment = [EquipmentRunner(eid, ec) for eid, ec in equip_cfg.items()]
     print(f'[run_sim] 로봇 {[r["name"] for r in cfg["robots"]]} · grasp_mode={cfg.get("grasp_mode", "attach")}')
 
     while simulation_app.is_running():

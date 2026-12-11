@@ -10,14 +10,16 @@
 구성
   EquipmentLink   : ROS 토픽 받기 · 결과 보내기 (arm_link.ArmLink 와 같은 구조)
   EquipmentRunner : 명령 1개씩 실행 · stop 처리 · 매 프레임 step()
-  LiftMotion      : 리프트 프리즘 조인트 drive 목표 높이 → 실제 캐리지 높이로 완료 판정 (carlift_test.py 기준)
+  LiftMotion      : 리프트 프리즘 조인트 drive 목표 높이 → PhysX 캐리지 높이로 완료 판정 (상엽 carlift_test.py 방식)
+  spawn_equipment : Play 전에 리프트를 Station 자리에 불러옴 (lift_setup.py)
   (지게차 · 차량) : TODO(상엽) — 같은 모양의 클래스를 만들어 MOTIONS 에 등록
 
 sim_config.yaml 예
   equipment:
-    lift_1: {kind: lift, joint: /World/car_lift/car_lift/LiftPrismaticJoint,
-             carriage: /World/car_lift/car_lift/car_lift_carriage, heights: {lowered: 0.0, raised: 0.45}}
-    lift_2: {kind: lift, joint: /World/car_lift_2/car_lift/LiftPrismaticJoint, ...}
+    lift_1: {kind: lift, spawn: {station: /World/Station1, car: true, car_placeholder: /World/Car1}}
+    lift_2: {kind: lift, spawn: {station: /World/Station2}}
+    # 이미 장면에 있는 리프트면 spawn 대신 joint · carriage 경로를 직접
+    # lift_1: {kind: lift, joint: /World/car_lift/car_lift/LiftPrismaticJoint, carriage: /World/car_lift/car_lift/car_lift_carriage}
 """
 import time
 
@@ -86,7 +88,7 @@ class LiftMotion:
     def __init__(self, cfg: dict):
         self.joint = cfg['joint']
         self.carriage = cfg['carriage']
-        self.heights = dict(cfg.get('heights') or {'lowered': 0.0, 'raised': 0.45})
+        self.heights = dict(cfg.get('heights') or {'lowered': 0.0, 'raised': 0.45})   # 0.45 = 상엽 검증 최대
         self.base_z = None
         self.goal = None
         self.deadline = 0.0
@@ -96,9 +98,8 @@ class LiftMotion:
         return omni.usd.get_context().get_stage()
 
     def _z(self):
-        from arm_link import world_pose            # 물리 결과(Fabric)까지 읽는 같은 함수
-        p = world_pose(self.carriage)
-        return None if p is None else float(p[0][2])
+        from lift_setup import carriage_height
+        return carriage_height(self.carriage)
 
     def _set_target(self, h):
         from pxr import UsdPhysics
@@ -139,7 +140,28 @@ class LiftMotion:
         self.goal = None
 
 
-MOTIONS = {'lift': LiftMotion}      # TODO(상엽): 'forklift': ForkliftMotion, 'vehicle': VehicleMotion
+MOTIONS = {'lift': LiftMotion}
+
+
+def spawn_equipment(cfg_equipment: dict):
+    """Play 전에 부른다. spawn 이 있는 장비를 장면에 불러오고 joint · carriage 경로를 채운다.
+    실패해도 로봇 쪽은 돌아가야 하므로 그 장비만 끄고 계속한다. 반환: 쓸 수 있는 장비 설정 dict."""
+    import omni.usd
+    from lift_setup import spawn_lift
+    stage = omni.usd.get_context().get_stage()
+    ok = {}
+    for eid, ec in (cfg_equipment or {}).items():
+        ec = dict(ec or {})
+        if ec.get('enabled', True) is False:
+            continue
+        try:
+            if ec.get('kind') == 'lift' and ec.get('spawn'):
+                ec.update(spawn_lift(stage, eid, ec['spawn']))
+                print(f'[equipment] {eid} 배치 · {ec["joint"]}')
+            ok[eid] = ec
+        except Exception as ex:
+            print(f'[equipment] {eid} 배치 실패 → 이 장비는 끔: {ex}')
+    return ok      # TODO(상엽): 'forklift': ForkliftMotion, 'vehicle': VehicleMotion
 
 
 class EquipmentRunner:

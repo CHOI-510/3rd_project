@@ -82,8 +82,14 @@ def test_bad_names_and_targets_are_rejected():
     assert not m.command('vehicle', 'enter', '')[0]
 
 
+def test_vehicle_starts_where_config_says():
+    m, _, _ = make()
+    assert m.items['vehicle'].position == load_equipment()['equipment']['vehicle'].get('start', 'outside')
+
+
 def test_vehicle_needs_lowered_lift_and_tracks_position():
     m, _, _ = make()
+    m.items['vehicle'].position = 'outside'
     assert m.command('lift_1', 'raise')[0] and wait_until(idle(m, 'lift_1'))
     ok, msg = m.command('vehicle', 'enter', 'lift_1')
     assert not ok and '내려가 있지 않음' in msg                            # 올라간 리프트로는 입고 불가
@@ -99,6 +105,7 @@ def test_vehicle_needs_lowered_lift_and_tracks_position():
 def test_lift_cannot_move_while_vehicle_drives_in():
     car = FakeClient(hold=True)
     m, _, _ = make(vehicle=car)
+    m.items['vehicle'].position = 'outside'
     assert m.command('vehicle', 'enter', 'lift_1')[0]
     assert wait_until(lambda: car.calls)
     ok, msg = m.command('lift_1', 'raise')
@@ -148,3 +155,16 @@ def test_offline_server():
     ok, msg = m.command('forklift', 'home')
     assert not ok and '서버 없음' in msg
     assert m.to_msgs()[2].state == EquipmentState.OFFLINE
+
+
+def test_results_go_to_db(tmp_path):
+    from repair_database.db import RepairDB
+    m, _, node = make(lift_2=FakeClient(ok=False))
+    node.db = RepairDB(str(tmp_path / 'r.db'))
+    assert m.command('lift_1', 'raise')[0] and wait_until(idle(m, 'lift_1'))
+    assert m.command('lift_2', 'raise')[0]
+    assert wait_until(lambda: m.items['lift_2'].state == EquipmentState.FAILED)
+    rows = node.db._all('SELECT equipment_id, operation, result FROM equipment_log ORDER BY id')
+    assert rows == [{'equipment_id': 'lift_1', 'operation': 'raise', 'result': 'SUCCESS'},
+                    {'equipment_id': 'lift_2', 'operation': 'raise', 'result': 'FAILED'}]
+    node.db.close()

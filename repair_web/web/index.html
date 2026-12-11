@@ -60,6 +60,13 @@ select.big{width:100%;font:inherit;border:1px solid var(--line);border-radius:8p
 .inv{display:grid;grid-template-columns:1.3fr 1fr .5fr auto;align-items:center;gap:6px 8px;font-size:13px}
 .inv .h{font-size:12px;color:var(--muted)}
 .inv .pm{display:flex;gap:4px}.inv .pm button{width:36px;height:32px;border:1px solid var(--line);background:#fff;border-radius:6px;font-weight:900}
+.eq{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.eq .t{display:flex;align-items:center;gap:8px}.eq .t .r{margin-left:auto;font-size:12px;color:var(--muted)}
+.eq .ops{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.eq .ops button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:0 12px;min-height:40px;font-weight:700;color:var(--navy)}
+.eq .ops button.stop{color:var(--red);border-color:#f1c4c0}
+.eq .ops select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:0 8px;min-height:40px;background:#fff}
+.eq .msg{font-size:12px;color:var(--muted);margin-top:6px}
 .ev{font-size:12px;line-height:1.8;max-height:220px;overflow:auto}
 .ev .warn{color:var(--amber)}.ev .error{color:var(--red)}.ev .tm{color:var(--muted)}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
@@ -124,6 +131,10 @@ select.big{width:100%;font:inherit;border:1px solid var(--line);border-radius:8p
     <div class="card">
       <h2>로봇 상태</h2>
       <div id="robotList"></div>
+    </div>
+    <div class="card">
+      <h2>장비 <span class="r">리프트 · 지게차 · 차량</span></h2>
+      <div id="equipList"></div>
     </div>
     <div class="card">
       <h2>재고 관리</h2>

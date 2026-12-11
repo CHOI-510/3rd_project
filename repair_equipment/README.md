@@ -13,7 +13,7 @@ ros2 launch repair_equipment fake_equipment.launch.py real:=lift_1,lift_2   # �
 ros2 run repair_control cli equip lift_1 raise
 ```
 
-## Isaac Sim 차량 리프트 데모
+## Isaac Sim 차량 리프트 데모 (단독 검증 · 설정 코드는 `isaacpjt/repair_shop/lift_setup.py`)
 
 Isaac Sim 5.1에서 `repair_equipment/repair_world_12.11.usd`를 열고 **Play**를 누르면 Sonata가 리프트 패드에 지지된 상태로 올라간다. **Stop → Play**로 반복할 수 있다. `LiftPrismaticJoint`의 Linear Drive Target Position은 0~0.45 m 범위에서 조정한다.
 
@@ -25,7 +25,8 @@ Isaac Sim 5.1에서 `repair_equipment/repair_world_12.11.usd`를 열고 **Play**
 
 관제 · GUI · fake · bridge 는 준비돼 있다 (`fake_all.launch.py equipment:=true` 로 버튼까지 동작). Isaac 쪽을 채우면 바로 붙는다.
 
-- [ ] 통합 장면에 리프트 2대 배치 (`repair_world_12.11.usd` 의 car_lift · 프리즘 조인트 설정 재사용) → `sim_config.yaml` 의 `equipment.lift_1` · `lift_2` 경로 → `real:=lift_1,lift_2` 로 GUI 올리기 · 내리기
+- [x] 통합 장면에 리프트 2대 (12/12 · 은정): `carlift_test.py` 설정 코드를 `isaacpjt/repair_shop/lift_setup.py` 로 옮기고, run_sim 이 데모 장면 리프트를 Station1 · 2 에 불러옴 · `equipment_link.py` 가 `/lift_N/equip_cmd` 로 올리기 · 내리기
+- [ ] **Isaac 에서 확인**: `run_isaac.sh` → Play → `real:=lift_1,lift_2` → GUI 올리기 · 내리기 · 정지 (자리 · 높이 · 차량이 같이 오르는지 · 로봇 주행 영향)
 - [ ] 지게차: 에셋 · 포크 조인트 · `tire_rack` · `handoff` · `forklift_home` 경로 → `equipment_link.py` 에 `ForkliftMotion` (부르기 · 꺼내기 · 내려놓기 · 복귀)
 - [ ] (여유 되면) 차량 입고 · 출고: Sonata 를 리프트 위로 · 밖으로 (`VehicleMotion`)
 - 우선순위: **지환님 파지용 물체 · 놓을 곳 prim 이 먼저** (1차 핵심 경로), 장비는 그다음

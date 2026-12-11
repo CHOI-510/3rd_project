@@ -89,5 +89,6 @@ def test_equipment_config():
         if v['kind'] == 'vehicle':
             for op in ('enter', 'exit'):
                 assert set(v['ops'][op]) <= lifts, f'{k}.{op}: 리프트 이름만'
+            assert v.get('start', 'outside') in lifts | {'outside'}, f'{k}.start'
         if v['kind'] == 'forklift':
             assert v.get('home'), k

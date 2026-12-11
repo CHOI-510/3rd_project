@@ -1,12 +1,12 @@
 # 장비 · 리프트 1 · 2 · 지게차 · 차량
 
-로봇 시나리오와 별개로 **관리자 GUI · CLI 에서 수동 조작**하는 정비소 설비. 로봇 배정 대상이 아니다 (`robots.yaml` 과 별개).
+로봇 시나리오와 별개로 **관리자 GUI · 작업자 웹 · CLI 에서 수동 조작**하는 정비소 설비. 로봇 배정 대상이 아니다 (`robots.yaml` 과 별개).
 1차 통합에서는 부분 실행 (켜고 싶은 장비만). 시나리오에 묶는 것(예: 정비 시작 시 리프트 자동 상승)은 2차 이후 결정.
 
 ## 흐름
 
 ```
-GUI · CLI ──/equipment/command (EquipmentCommand)──▶ 관제 (검사 · 안전 규칙 · 상태 기억)
+GUI · 웹 · CLI ──/equipment/command (EquipmentCommand · 서비스)──▶ 관제 (검사 · 안전 규칙 · 상태 기억 · DB equipment_log)
    관제 ──/<장비>/equipment_task (EquipmentTask 액션)──▶ fake 서버  또는  equipment_bridge_server
    equipment_bridge_server ──/<장비>/equip_cmd ↔ equip_result (String)──▶ Isaac (equipment_link.py)
 상태: 관제 → /control/status 의 equipment[] (EquipmentState) → GUI 「장비 상태」 표
@@ -14,11 +14,24 @@ GUI · CLI ──/equipment/command (EquipmentCommand)──▶ 관제 (검사 �
 
 팔과 같은 구조다 (Isaac 은 `repair_interfaces` 를 못 쓰므로 bridge 가 문자열로 번역).
 
+예) GUI 「리프트 1 올리기」 한 번에 오가는 것
+
+| 순서 | 무엇 | 이름 · 내용 |
+|---|---|---|
+| 1 | 서비스 요청 · 즉시 응답 | `/equipment/command` {lift_1, raise} → `accepted: true` (거절이면 이유) |
+| 2 | 액션 goal | `/lift_1/equipment_task` {operation: raise} |
+| 3 | 토픽 → Isaac | `/lift_1/equip_cmd` `"3f2a-1 raise"` |
+| 4 | 진행 (선택) | `/lift_1/equip_result` `"3f2a-1 phase raise"` → 액션 feedback `phase` → 상태판 |
+| 5 | 완료 | `/lift_1/equip_result` `"3f2a-1 ok"` (캐리지가 0.45 m 오른 걸 확인한 뒤) → 액션 result `success: true` |
+| 6 | 상태 | `/control/status` 의 `equipment[lift_1]` = 대기 · `raised` · DB `equipment_log` 한 줄 |
+
+정지는 1 에 `stop` → 관제가 액션 cancel → bridge 가 `"<id> stop"` → Isaac 이 그 높이에서 멈추고 `fail stopped`.
+
 ## 장비 · 명령 (`repair_common/config/equipment.yaml`)
 
 | 장비 (namespace) | 명령 | target | GUI 버튼 |
 |---|---|---|---|
-| `lift_1` · `lift_2` | `raise` · `lower` | 없음 | 올리기 · 내리기 |
+| `lift_1` · `lift_2` (Isaac Station1 · Station2) | `raise` · `lower` | 없음 | 올리기 · 내리기 |
 | `forklift` | `goto` · `pick` · `place` · `home` | `tire_rack` · `handoff` (`goto` 는 `forklift_home` 도) | 부르기 · 꺼내기 · 내려놓기 · 복귀 |
 | `vehicle` | `enter` · `exit` | `lift_1` · `lift_2` | 입고 · 출고 |
 | 공통 | `stop` | 없음 | 정지 (진행 중 명령 취소) |
@@ -66,7 +79,13 @@ ros2 param set /lift_1/fake_equipment_server fail true
 - `id` 는 `<세션>-<번호>` (bridge 를 재시작하면 세션이 바뀜). 같은 id 는 한 번만 실행.
 - **실제 상태를 확인한 뒤에만 ok** (리프트 캐리지 높이 · 차량 위치 · 포크에 화물). teleport 로 성공 흉내 금지.
 - `stop` 을 받으면 그 자리에서 멈추고 `fail stopped`.
-- 리프트는 구현돼 있다 (`LiftMotion` · `carlift_test.py` 의 프리즘 조인트 drive 목표 높이 → 캐리지 높이로 판정). 지게차 · 차량은 같은 모양(`start` · `step` · `stop`)으로 만들어 `MOTIONS` 에 등록.
+- **리프트는 통합돼 있다.** 상엽님 `carlift_test.py` 의 설정 코드를 `isaacpjt/repair_shop/lift_setup.py` 로 옮겼고,
+  `run_sim.py` 가 Play 전에 데모 장면(`repair_world_12.11.usd`)의 설정 끝난 리프트를 **Station1 · Station2 자리에 참조로 불러온다**
+  (lift_1 은 Sonata 까지). 장면 파일은 안 바뀐다. 임시 상자(LiftBase · LiftPost · Car1)는 끈다.
+  `LiftMotion` 이 drive 목표 높이(0 / 0.45 m)를 주고 PhysX 캐리지 높이로 완료를 판정한다 (원본 검증 방식과 같음).
+  끄려면 `sim_config.yaml` 의 `equipment.lift_N.enabled: false`.
+- 지게차 · 차량은 같은 모양(`start` · `step` · `stop`)으로 만들어 `MOTIONS` 에 등록.
+- 관제는 시작할 때 차량이 `lift_1` 에 있다고 가정한다 (`equipment.yaml` 의 `vehicle.start` = sim_config 의 `car: true` 와 맞출 것).
 - Isaac 쪽 혼자 확인 (bridge 없이):
 
 ```bash

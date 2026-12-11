@@ -14,6 +14,9 @@ const TASK_STATE = [
   ['완료', '#1e6b3f', '#e4f5ea'], ['실패', '#a3312a', '#fde8e6'], ['로봇 배정 대기', '#8a5a00', '#fff0c2'],
   ['취소', '#5b6b82', '#eef2f7']];
 const PROG = ['접수', '운반', '정비 중', '회수 배정', '회수', '완료'];
+const EQUIP_STATE = [['대기', '#1e8a4c'], ['동작 중', '#1f5fbf'], ['실패', '#c8362f'], ['연결 없음', '#5b6b82']];
+const OP_LABEL = { raise: '올리기', lower: '내리기', goto: '부르기', pick: '꺼내기', place: '내려놓기', home: '복귀', enter: '입고', exit: '출고' };
+const POS_LABEL = { lowered: '내려감', raised: '올라감', moving: '움직이는 중', unknown: '확인 필요', outside: '밖' };
 
 let cfg = null, ros = null, status = null;
 const ui = { workplace: null, items: {}, summonRobot: null };
@@ -35,6 +38,7 @@ const SRV = {
   summon: ['/robot/summon', 'repair_interfaces/srv/Summon'],
   stock: ['/inventory/adjust', 'repair_interfaces/srv/InventoryAdjust'],
   estop: ['/control/estop', 'std_srvs/srv/SetBool'],
+  equip: ['/equipment/command', 'repair_interfaces/srv/EquipmentCommand'],
 };
 function call(key, req) {
   if (DEMO) { toast(`[demo] ${key} ${JSON.stringify(req)}`); return; }
@@ -119,10 +123,41 @@ function buildForms() {
     if (b.dataset.act === 'cancel' && !confirm(`${b.dataset.id} 작업을 취소할까요?`)) return;
     call(b.dataset.act, { task_id: b.dataset.id });
   };
+  buildEquip();
   $('invTable').onclick = (e) => {
     const b = e.target.closest('button[data-item]'); if (b) call('stock', { item: b.dataset.item, delta: Number(b.dataset.d) });
   };
   drawMapBase();
+}
+// ── 장비 (equipment.yaml → 버튼 · 상태는 render 에서 채움)
+function buildEquip() {
+  const eq = cfg.equipment || {};
+  $('equipList').innerHTML = Object.entries(eq).map(([id, c]) => {
+    const ops = c.ops || {};
+    const targets = [...new Set(Object.values(ops).flat().filter(Boolean))];
+    const sel = targets.length ? `<select data-eqt="${esc(id)}" aria-label="${esc(c.label || id)} 대상">${targets.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>` : '';
+    const btns = Object.keys(ops).map((op) => `<button type="button" data-eq="${esc(id)}" data-op="${esc(op)}" data-need="${(ops[op] || []).length ? 1 : 0}">${esc(OP_LABEL[op] || op)}</button>`).join('');
+    return `<div class="eq" id="eq-${esc(id)}"><div class="t"><b>${esc(c.label || id)}</b><span class="badge" data-eqs="${esc(id)}">-</span><span class="r" data-eqp="${esc(id)}"></span></div>
+      <div class="ops">${sel}${btns}<button type="button" class="stop" data-eq="${esc(id)}" data-op="stop" data-need="0">정지</button></div>
+      <div class="msg" data-eqm="${esc(id)}"></div></div>`;
+  }).join('') || '<div class="step">장비 설정 없음</div>';
+  $('equipList').onclick = (e) => {
+    const b = e.target.closest('button[data-eq]'); if (!b) return;
+    const s = document.querySelector(`select[data-eqt="${b.dataset.eq}"]`);
+    call('equip', { equipment_id: b.dataset.eq, operation: b.dataset.op, target: b.dataset.need === '1' && s ? s.value : '' });
+  };
+}
+function renderEquip(list) {
+  for (const e of list || []) {
+    const [txt, col] = EQUIP_STATE[e.state] || [e.state, '#5b6b82'];
+    const badge = document.querySelector(`[data-eqs="${e.equipment_id}"]`); if (!badge) continue;
+    badge.textContent = txt; badge.style.color = col; badge.style.background = `${col}1a`;
+    document.querySelector(`[data-eqp="${e.equipment_id}"]`).textContent =
+      (POS_LABEL[e.position] || e.position || '-') + (e.holding ? ' · 적재' : '');
+    const detail = [e.command, e.state === 1 ? e.phase : e.message].filter(Boolean).join(' · ');
+    document.querySelector(`[data-eqm="${e.equipment_id}"]`).textContent = detail;
+    document.querySelectorAll(`#eq-${e.equipment_id} button:not(.stop)`).forEach((b) => { b.disabled = e.state === 1 || e.state === 3; b.style.opacity = b.disabled ? 0.45 : 1; });
+  }
 }
 function wpLabel(w) { const m = w.match(/(\d+)/); return m ? `정비구역 ${m[1]}` : w; }
 function markSeg() {
@@ -219,6 +254,8 @@ function render() {
     }).join('');
   inv.forEach((i) => { const el = document.querySelector(`[data-stock="${i.item}"]`); if (el) el.textContent = `재고 ${i.count}`; });
 
+  renderEquip(s.equipment);
+
   // 통계 · 알림
   $('stats').innerHTML = `<div><b>${s.tasks_done ?? 0}</b>끝난 작업</div><div><b>${Math.round((s.success_rate || 0) * 100)}%</b>성공률</div>`
     + `<div><b>${s.tasks_failed ?? 0}</b>실패</div><div><b>${Math.round(s.avg_task_sec || 0)}s</b>평균 소요</div>`;
@@ -255,6 +292,12 @@ const DEMO_CFG = {
     workplaces: { lift_1: { tray: 'lift_1_tray' }, lift_2: { tray: 'lift_2_tray' } },
     items: { part_A: { name: '부품A', pick_from: 'stock' }, driver: { name: '드라이버', pick_from: 'tool_rack' }, waste: { name: '폐부품', pick_from: 'workplace' } },
   },
+  equipment: {
+    lift_1: { label: '리프트 1', kind: 'lift', ops: { raise: [], lower: [] } },
+    lift_2: { label: '리프트 2', kind: 'lift', ops: { raise: [], lower: [] } },
+    forklift: { label: '지게차', kind: 'forklift', ops: { goto: ['tire_rack', 'handoff', 'forklift_home'], pick: ['tire_rack', 'handoff'], place: ['tire_rack', 'handoff'], home: [] } },
+    vehicle: { label: '차량', kind: 'vehicle', ops: { enter: ['lift_1', 'lift_2'], exit: ['lift_1', 'lift_2'] } },
+  },
 };
 function demoLoop() {
   setConn(true);
@@ -278,6 +321,11 @@ function demoLoop() {
       { stamp: now - 60, level: 'warn', robot_id: 'robot2', task_id: 'T003', message: 'driver 재시도 1/2' },
       { stamp: now - 20, level: 'info', robot_id: 'robot3', task_id: 'T004', message: 'lift_1_tray 사용 중 (robot2) → 대기' }],
     tasks_done: 6, tasks_success: 5, tasks_failed: 1, success_rate: 0.83, avg_task_sec: 252,
+    equipment: [
+      { equipment_id: 'lift_1', state: 1, position: 'moving', holding: false, command: 'raise', phase: 'raise', message: '' },
+      { equipment_id: 'lift_2', state: 0, position: 'lowered', holding: false, command: '', phase: '', message: '' },
+      { equipment_id: 'forklift', state: 0, position: 'handoff', holding: true, command: 'goto handoff', phase: '', message: '' },
+      { equipment_id: 'vehicle', state: 0, position: 'lift_1', holding: false, command: 'enter lift_1', phase: '', message: '' }],
   };
   render();
 }
