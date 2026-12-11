@@ -3,10 +3,21 @@
 ## 0.5차 (12/11) · robot1 한 대
 
 시나리오: GUI 에서 드라이버 요청 → 공구정리대에서 집어 작업장 트레이에 놓고 복귀 → 정비 완료 → 트레이에서 집어 공구정리대에 놓고 복귀.
-관제 코드는 그대로 쓰고, 비전은 fake, 팔은 Isaac bridge.
+관제 코드는 그대로, 비전은 fake, 팔은 Isaac bridge + **attach 파지** (`isaacpjt/repair_shop/README.md`).
+
+### 각자 할 일 → 각자 브랜치 · PR
+
+| 누구 | 브랜치 예 | 할 일 |
+|---|---|---|
+| 우현 | `chore-<이슈>-locations-0.5` | 장면 USD 를 드라이브로 공유하고 `sim_config.yaml` 의 `env_usd` · `robots[0].prim` 만 수정. 공구정리대 · 작업장 정차 위치에 robot1 을 세우고 `ros2 topic echo /robot1/amcl_pose --once` → `repair_common/config/locations.yaml` 의 `tool_rack` · `lift_1_tray` (+ `*_wait`, `charge_A`). `./test.sh` |
+| 상엽 | `feat-<이슈>-arm-motion` | `arm_motion.py` 의 `goto` · `gripper` · `home` 채우기 (지금 pick 스크립트 코드 옮기기). `sim_config.yaml` 의 `robots[0].tcp_prim` · `arm` · `items` · `place_targets` 만 수정 |
+
+팔은 **소환 방식**: 로봇 앞 고정 위치로 내려가 닫으면 공구가 그리퍼 안으로 들어온다 → 상엽 테스트 장면 · 공구 위치와 무관하게 우현 장면에서 바로 동작. 두 사람은 `sim_config.yaml` 에서 **서로 다른 줄만** 고친다 (충돌 방지).
+
+### 실행
 
 ```bash
-# PC A · Isaac 터미널
+# PC A · Isaac 터미널 (우현 PC · 통합 장면)
 isaac_ros && cd ~/3rd_project_ws/src/repair_project && isaac_python isaacpjt/repair_shop/run_sim.py
 # PC A · ROS 터미널 (안 되는 쪽은 fake_nav:=true / fake_manip:=true)
 ros2 launch repair_bringup robot.launch.py ns:=robot1
@@ -15,10 +26,9 @@ ros2 launch repair_bringup pc_c.launch.py use_fake:=true
 ros2 launch repair_bringup pc_b.launch.py
 ```
 
+단계 확인: `move_to`(tool_rack) → `arm_cmd "1 pick driver"` → `move_to`(lift_1_tray) → `arm_cmd "2 place tray"` → GUI 한 사이클.
+
 오늘만 로컬로 `robots.yaml` 에서 robot2~4 를 주석 처리하고 `drain_moving` 을 낮춘다 (회수 단계 재배정 때 배터리 기준 미달 방지). 커밋하지 않는다.
-
-
-1차 통합의 이동은 기본 `reservations`를 사용한다. 장비 3종은 기본 비활성이다. 외부 `repair_rmf`는 후속 작업이다.
 
 ## 전날까지
 
