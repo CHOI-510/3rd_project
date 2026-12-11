@@ -78,7 +78,7 @@ class RobotHandle:
             self.location = location
         return ok
 
-    def pick(self, item: str, pose, timeout: float = 60.0) -> bool:
+    def pick(self, item: str, pose, timeout: float = 120.0) -> bool:
         goal = PickPlace.Goal()
         goal.mode = PickPlace.Goal.PICK
         goal.item = item
@@ -86,7 +86,7 @@ class RobotHandle:
         self.state = RobotState.PICKING
         return self._run(self._pp, self._pp_name, goal, timeout)
 
-    def place(self, item: str, preset: str, timeout: float = 60.0) -> bool:
+    def place(self, item: str, preset: str, timeout: float = 120.0) -> bool:
         goal = PickPlace.Goal()
         goal.mode = PickPlace.Goal.PLACE
         goal.item = item

@@ -1,26 +1,28 @@
-"""실제 팔 서버 (PC A · 지환). 로봇 namespace 안에서 뜬다 → /robotN/pick_place
+"""팔 서버 (PC A) · 0.5차 = Isaac 연동(bridge) 방식. 로봇 namespace 안에서 뜬다 → /robotN/pick_place
 
-Isaac 스크립트 안이 아니라 ROS 노드다. IK 를 계산해서 /robotN/joint_command 를 발행하면
-Isaac 의 articulation controller 그래프가 받아서 팔을 움직인다.
+0.5차에서는 IK 를 이 노드가 계산하지 않는다. Isaac 스크립트가 팔 동작을 직접 실행하고,
+이 노드는 PickPlace 액션 ↔ 표준 문자열 토픽만 번역한다. (Isaac 은 repair_interfaces 를 import 못 함)
 
-PICK : goal.pose (robotN/base_link 기준) → pre-grasp(위 10cm) → 접근 → 그리퍼 닫기 → lift
-PLACE: config/presets.yaml 의 goal.preset 관절각 → 그리퍼 열기 → 후퇴
+  관제 ──PickPlace──▶ pick_place_server ──/robotN/arm_cmd (String)──▶ Isaac
+                                       ◀──/robotN/arm_result (String)──
 
-TODO(지환)
-- IK 방식 결정 (MoveIt2 / 파이썬 IK 라이브러리)
-- joint_command(JointState) 발행 · joint_states 로 도달 확인
-- 파지 성공 판정 (그리퍼 관절 위치 or 물체 높이)
+약속 (docs/04_팔_연동_약속.md)
+  arm_cmd    : "<id> pick <item>"   |  "<id> place <preset>"
+  arm_result : "<id> ok"            |  "<id> fail <이유>"
+  id 는 이 노드가 1 부터 올리는 정수. 다른 id 의 결과는 무시한다.
+
+TODO(지환 · 1차 이후): IK → joint_command 방식으로 바꿀 때는 pick()/place() 안만 바꾸면 된다.
 """
-import os
+import itertools
+import threading
 
 import rclpy
-import yaml
-from ament_index_python.packages import get_package_share_directory
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from repair_interfaces.action import PickPlace
+from std_msgs.msg import String
 
 from repair_common import names
 
@@ -28,22 +30,45 @@ from repair_common import names
 class PickPlaceServer(Node):
     def __init__(self):
         super().__init__('pick_place_server')
-        path = os.path.join(get_package_share_directory('repair_manipulator'), 'config', 'presets.yaml')
-        with open(path, encoding='utf-8') as f:
-            self.presets = yaml.safe_load(f)['presets']
+        self.declare_parameter('timeout', 90.0)        # 팔 동작 하나 최대 시간 (s)
+        cb = ReentrantCallbackGroup()
+        self._ids = itertools.count(1)
+        self._lock = threading.Lock()
+        self._waiting = {}                              # id → [Event, 결과 문자열]
+        self._busy = False
+
+        self._pub = self.create_publisher(String, names.ARM_CMD, 10)
+        self.create_subscription(String, names.ARM_RESULT, self._on_result, 10, callback_group=cb)
         self._server = ActionServer(
             self, PickPlace, names.PICK_PLACE, execute_callback=self._execute,
-            goal_callback=lambda _: GoalResponse.ACCEPT,
-            cancel_callback=lambda _: CancelResponse.ACCEPT,
-            callback_group=ReentrantCallbackGroup())
+            goal_callback=self._on_goal,
+            cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=cb)
+        self.get_logger().info(f'bridge 대기 · {self.resolve_topic_name(names.ARM_CMD)} ↔ '
+                               f'{self.resolve_topic_name(names.ARM_RESULT)}')
+
+    # ── 액션
+    def _on_goal(self, _goal):
+        with self._lock:
+            if self._busy:                              # 팔은 한 번에 하나
+                self.get_logger().warn('이미 동작 중 → goal 거절')
+                return GoalResponse.REJECT
+            self._busy = True
+        return GoalResponse.ACCEPT
 
     def _execute(self, gh):
         g = gh.request
         res = PickPlace.Result()
-        if g.mode == PickPlace.Goal.PICK:
-            ok = self.pick(g.item, g.pose)
-        else:
-            ok = self.place(g.item, self.presets.get(g.preset))
+        try:
+            if g.mode == PickPlace.Goal.PICK:
+                ok = self._send(gh, f'pick {g.item}')
+            else:
+                ok = self._send(gh, f'place {g.preset or "tray"}')
+        finally:
+            with self._lock:
+                self._busy = False
+        if gh.is_cancel_requested:
+            gh.canceled()
+            return res
         if ok:
             gh.succeed()
             res.success = True
@@ -51,13 +76,45 @@ class PickPlaceServer(Node):
             gh.abort()
         return res
 
-    def pick(self, item, pose) -> bool:
-        self.get_logger().warn(f'TODO pick {item}')
-        return False
+    # ── Isaac 과 주고받기
+    def _send(self, gh, body: str) -> bool:
+        cid = str(next(self._ids))
+        ev = threading.Event()
+        with self._lock:
+            self._waiting[cid] = [ev, '']
+        self._pub.publish(String(data=f'{cid} {body}'))
+        self.get_logger().info(f'→ Isaac: {cid} {body}')
 
-    def place(self, item, joints) -> bool:
-        self.get_logger().warn(f'TODO place {item} {joints}')
-        return False
+        timeout = self.get_parameter('timeout').value
+        waited = 0.0
+        while not ev.wait(0.1):
+            waited += 0.1
+            if gh.is_cancel_requested:
+                self.get_logger().warn(f'{cid} 취소 (Isaac 동작은 끝까지 갈 수 있음)')
+                break
+            if waited > timeout:
+                self.get_logger().error(f'{cid} {body} 시간 초과 ({timeout:.0f}s) · Isaac 쪽 응답 없음')
+                break
+        with self._lock:
+            _, result = self._waiting.pop(cid)
+        ok = result.startswith('ok')
+        if result and not ok:
+            self.get_logger().warn(f'← Isaac: {cid} {result}')
+        return ok
+
+    def _on_result(self, msg: String):
+        parts = msg.data.strip().split(' ', 1)
+        if len(parts) < 2:
+            self.get_logger().warn(f'형식이 다른 결과 무시: "{msg.data}"')
+            return
+        cid, result = parts
+        with self._lock:
+            slot = self._waiting.get(cid)
+            if slot is None:
+                return                                  # 이미 끝난 id · 중복 응답
+            slot[1] = result
+            slot[0].set()
+        self.get_logger().info(f'← Isaac: {cid} {result}')
 
 
 def main():
