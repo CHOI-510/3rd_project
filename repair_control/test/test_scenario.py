@@ -44,7 +44,7 @@ def test_full_cycle_drop_and_go_then_new_robots_collect():
                  ('move', 'tool_rack'), ('place', 'driver', 'rack')]:
         assert step in logs
     assert all_home(n)
-    assert counts(n) == {'part_A': 4, 'driver': 2}                # 부품 출고 · 드라이버 반납
+    assert counts(n) == {'part_A': 4, 'driver': 2, 'wrench': 2}                # 부품 출고 · 드라이버 반납
     assert set(n.reservations.snapshot()) == {r.home for r in n.robots.values()}
 
 
@@ -75,7 +75,7 @@ def test_detect_failure_fails_task_and_restores_stock():
     assert task.state == TaskState.FAILED
     assert r2.state == RobotState.FAILED                          # 실패한 로봇은 그 자리 (작업자 확인)
     assert r1.state == RobotState.CHARGING                        # 다른 로봇은 자기 일 마치고 복귀
-    assert counts(n) == {'part_A': 4, 'driver': 2}                # 못 집은 드라이버는 재고 되돌림
+    assert counts(n) == {'part_A': 4, 'driver': 2, 'wrench': 2}                # 못 집은 드라이버는 재고 되돌림
     assert sum('재시도' in line for line in n.get_logger().lines) == 2
 
 
@@ -89,7 +89,7 @@ def test_cancel_during_delivery_sends_robots_home_and_restores_stock():
     assert wait_until(lambda: task.state in FINAL)
     assert task.state == TaskState.CANCELED
     assert wait_until(lambda: all_home(n), 5.0)
-    assert counts(n) == {'part_A': 5, 'driver': 2}
+    assert counts(n) == {'part_A': 5, 'driver': 2, 'wrench': 2}
 
 
 def test_cancel_while_assisting():
