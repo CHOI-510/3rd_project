@@ -29,7 +29,7 @@ import sqlite3
 import threading
 import time
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS inventory (
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS rmf_requests (
     request_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, request_type TEXT NOT NULL, scope TEXT NOT NULL,
     wire_request_id TEXT NOT NULL UNIQUE, robot_id TEXT NOT NULL, destination TEXT NOT NULL,
     created_at REAL NOT NULL, submitted_at REAL, updated_at REAL NOT NULL, phase TEXT NOT NULL,
-    booking_id TEXT, final_status TEXT, response_json TEXT, error TEXT, released_at REAL);
+    booking_id TEXT, final_status TEXT, response_json TEXT, error TEXT, released_at REAL, task_id TEXT);
 CREATE INDEX IF NOT EXISTS idx_tasks_seq ON tasks(seq);
 CREATE INDEX IF NOT EXISTS idx_tasks_open ON tasks(finished_at);
 CREATE INDEX IF NOT EXISTS idx_steps_task ON task_steps(task_id);
@@ -157,6 +157,8 @@ class RepairDB:
             return
         self._con.executescript(SCHEMA)          # CREATE … IF NOT EXISTS 만 있어서 여러 번 해도 안전
         with self.transaction():
+            if 'task_id' not in [c['name'] for c in self._all('PRAGMA table_info(rmf_requests)')]:   # v3
+                self._con.execute('ALTER TABLE rmf_requests ADD COLUMN task_id TEXT')
             for t in self._all('SELECT task_id, items, robots FROM tasks WHERE task_id NOT IN '
                                '(SELECT DISTINCT task_id FROM task_items)'):
                 self._write_links(t['task_id'], _split(t['items']), _split(t['robots']))

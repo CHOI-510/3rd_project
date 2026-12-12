@@ -9,6 +9,7 @@
 그 로봇은 transit · 목적지 예약을 다시 잡고, 취소를 보낸 뒤 종결 · 정지 확인 전에는 새 요청을 보내지 않는다.
 rmf_task_msgs 는 여기서만 import → RMF 가 없는 PC 에서도 기본(fsm) 빌드 · 실행은 그대로.
 """
+import fcntl
 import json
 import math
 import os
@@ -143,7 +144,7 @@ class RmfBackend:
         self._unconfirmed = {}             # robot_id → task_id (정지가 확인 안 된 이전 이동)
         self.fleet, self.waypoints, self.timeout = 'repair', {}, 300.0
         self.ledger, self.scope = None, ''
-        self._keys, self._orphans = {}, set()
+        self._keys, self._orphans, self._lock_file = {}, set(), None
         source, use_ledger = 'amcl', True
         try:
             declare = getattr(node, 'declare_parameter', None)
@@ -161,6 +162,10 @@ class RmfBackend:
             if db is not None and use_ledger:
                 if db.path == ':memory:':
                     raise RuntimeError('요청 원장을 남길 DB 파일이 없음 (메모리 DB)')
+                if getattr(node, 'db_warning', ''):
+                    raise RuntimeError('DB 를 새로 만들었다 → 이전 RMF 요청을 알 수 없음. 로봇 · RMF 를 확인하고 재시작')
+                self._lock_file = open(f'{db.path}.rmf.lock', 'w')
+                fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)   # 같은 원장의 관제는 하나
                 self.ledger = RequestLedger(db)
                 self.scope = f'{self.fleet}:{os.environ.get("ROS_DOMAIN_ID", "0")}'
                 self._restore()
@@ -174,8 +179,8 @@ class RmfBackend:
         res = self.node.reservations
         for row in self.ledger.unresolved(self.scope):
             key, rid = row['request_id'], row['robot_id']
-            if row['phase'] == 'new':
-                self.ledger.release(key, 'not_sent')
+            if row['phase'] == 'new' or row['final_status'] == 'rejected':   # 안 보냄 · 확정 거절: 작업이 없다
+                self.ledger.release(key, 'not_sent' if row['phase'] == 'new' else 'rejected')
                 continue
             res.hold_transit(rid)
             res.try_acquire(row['destination'], rid)
@@ -186,6 +191,10 @@ class RmfBackend:
                                    robot_id=rid)
         if self._orphans:
             threading.Thread(target=self._cancel_orphans, daemon=True).start()
+
+    def close(self):
+        if self._lock_file:
+            self._lock_file.close()
 
     def _cancel_orphans(self):
         end = time.monotonic() + ORPHAN_WAIT_SEC
@@ -206,9 +215,11 @@ class RmfBackend:
         if self.ledger is None:
             return payload, None
         prefix = f'{robot.task_id or "summon"}:{robot.id}:{loc}:'
-        key = f'{prefix}{self.ledger.count(prefix)}-{uuid.uuid4().hex[:8]}'
-        if not self.ledger.register(key, payload, self.scope, robot.id, loc) or not self.ledger.claim(key):
-            raise RuntimeError(f'요청 {key} 전송 권한 없음')
+        key = f'{prefix}{self.ledger.released_count(prefix)}'      # 닫히기 전의 재호출은 같은 키
+        if not self.ledger.register(key, payload, self.scope, robot.id, loc, robot.task_id or ''):
+            raise RuntimeError(f'요청 {key} 의 내용이 처음 기록과 다름')
+        if not self.ledger.claim(key):
+            raise RuntimeError(f'요청 {key} 전송 권한 없음 (이미 보냈거나 {robot.id} 의 다른 요청이 미종결)')
         self._keys[robot.id] = key
         wire = self.ledger.get(key)['wire_request_id']
         request = {**payload['request'], 'labels': [label_of(wire)]}

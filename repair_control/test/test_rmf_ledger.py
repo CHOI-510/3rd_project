@@ -41,8 +41,13 @@ class LedgerIo(Io):
         return label in self.labels.get(task_id, ())
 
 
+BACKENDS = []
+
+
 def control(path, outcome='completed', **io_changes):
-    """관제 한 번 기동. 같은 path 로 다시 부르면 재시작이다."""
+    """관제 한 번 기동. 같은 path 로 다시 부르면 재시작이다 (이전 프로세스는 죽은 것: 파일 잠금 해제)."""
+    for old in BACKENDS:
+        old.close()
     db = RepairDB(str(path))
     node = FakeNode(db=db)
     node.reservations = Reservations(load_locations().get('zones'))
@@ -50,6 +55,7 @@ def control(path, outcome='completed', **io_changes):
     io = LedgerIo(node.locs, outcome, db)
     vars(io).update(io_changes)
     node.mover = rmf_backend.RmfBackend(node, io=io)
+    BACKENDS.append(node.mover)
     return node, node.robots['robot1'], io
 
 
@@ -155,3 +161,76 @@ def test_only_one_robot_is_in_rmf_transit_at_a_time(tmp_path):
     node.reservations.transit.clear()
     assert node.reservations.start_transit('robot2') and node.reservations.start_transit('robot2')
     assert not node.reservations.start_transit('robot1')
+
+
+PAYLOAD = {'type': 'robot_task_request', 'robot': 'robot1', 'request': {'category': 'compose'}}
+
+
+def test_same_key_with_another_payload_or_scope_is_rejected(tmp_path):
+    ledger = RequestLedger(RepairDB(str(tmp_path / 'r.db')))
+    assert ledger.register('T001:robot1:stock:0', PAYLOAD, 's', 'robot1', 'stock', 'T001')
+    assert ledger.register('T001:robot1:stock:0', PAYLOAD, 's', 'robot1', 'stock', 'T001')
+    assert not ledger.register('T001:robot1:stock:0', {**PAYLOAD, 'robot': 'robot2'}, 's', 'robot1', 'stock')
+    assert not ledger.register('T001:robot1:stock:0', PAYLOAD, 'other', 'robot1', 'stock')
+    row = ledger.get('T001:robot1:stock:0')
+    assert row['task_id'] == 'T001' and row['booking_id'] is None
+    assert row['request_id'] != row['wire_request_id']
+
+
+def test_two_processes_cannot_both_claim_for_one_robot(tmp_path):
+    first = RequestLedger(RepairDB(str(tmp_path / 'r.db')))
+    second = RequestLedger(RepairDB(str(tmp_path / 'r.db')))
+    first.register('a', PAYLOAD, 's', 'robot1', 'stock')
+    second.register('b', PAYLOAD, 's', 'robot1', 'tool_rack')
+    assert first.claim('a') and not second.claim('b') and not second.claim('a')
+    first.release('a', 'completed')
+    assert second.claim('b')
+
+
+def test_second_control_on_the_same_ledger_cannot_move(tmp_path):
+    node, robot, io = control(tmp_path / 'r.db')
+    other = FakeNode(db=RepairDB(str(tmp_path / 'r.db')))
+    mover = rmf_backend.RmfBackend(other, io=LedgerIo(other.locs, db=other.db))
+    assert mover.io is None or mover.ledger is None
+    assert mover.go(other.robots['robot1'], 'stock') is False
+
+
+def test_recreated_database_refuses_rmf_moves(tmp_path):
+    db = RepairDB(str(tmp_path / 'r.db'))
+    node = FakeNode(db=db)
+    node.db_warning = 'DB 파일 손상 → 새로 시작'
+    mover = rmf_backend.RmfBackend(node, io=LedgerIo(node.locs, db=db))
+    assert mover.go(node.robots['robot1'], 'stock') is False
+
+
+def test_crash_after_rejection_is_not_quarantined(tmp_path):
+    db = RepairDB(str(tmp_path / 'r.db'))
+    ledger = RequestLedger(db)
+    ledger.register('k', PAYLOAD, f'repair:{_domain()}', 'robot1', 'stock')
+    assert ledger.claim('k')
+    ledger.acknowledge('k', {'success': False})
+    db.close()
+    node, _, io = control(tmp_path / 'r.db')
+    assert not node.reservations.transit and rows(node)[0]['released_at'] and not io.sent
+
+
+def test_crash_during_recovery_recovers_again(tmp_path):
+    wire = seed(tmp_path / 'r.db', 'submitting')
+    node, robot, io = control(tmp_path / 'r.db', outcome='underway', replies=False)
+    io.labels[wire] = [f'l3-idem-{wire}']                      # booking 은 찾았지만 아직 종결 전
+    assert node.mover.go(robot, 'tool_rack') is False
+    assert rows(node)[0]['booking_id'] == wire and rows(node)[0]['released_at'] is None
+    node, robot, io = control(tmp_path / 'r.db', outcome='canceled', replies=False)
+    assert node.reservations.transit == {'robot1'}
+    assert node.mover._confirm_stop(robot, node.mover._unconfirmed['robot1'])
+    assert rows(node)[0]['released_at'] and not node.reservations.transit and not io.requests()
+
+
+def test_v3_ledger_file_gains_the_task_id_column(tmp_path):
+    db = RepairDB(str(tmp_path / 'r.db'))
+    db._exec('ALTER TABLE rmf_requests DROP COLUMN task_id')
+    db._exec('PRAGMA user_version=3')
+    db.close()
+    db = RepairDB(str(tmp_path / 'r.db'))
+    assert db.schema_version == 4
+    assert RequestLedger(db).register('k', PAYLOAD, 's', 'robot1', 'stock', 'T001')

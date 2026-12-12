@@ -64,6 +64,7 @@ class ControlNode(Node):
         self.db, db_warning = open_db(self.declare_parameter('db_path', default_path()).value,
                                       on_error=self._on_db_error)
         self.events = EventLog(self.get_logger(), self.db)
+        self.db_warning = db_warning
         if db_warning:
             self.events.error(db_warning)
         orphans = self.db.abort_unfinished()            # 지난 실행에서 끝나지 않은 작업 → 취소로 닫음
