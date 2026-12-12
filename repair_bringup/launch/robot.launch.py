@@ -77,6 +77,7 @@ def _setup(context):
                 parameters=[{
                     'use_sim_time': True,
                     'scan_refine': ParameterValue(LaunchConfiguration('scan_refine'), value_type=bool),
+                    'encounter_yield': ParameterValue(LaunchConfiguration('encounter_yield'), value_type=bool),
                 }],
                 remappings=tf_remappings,
             ),
@@ -95,5 +96,6 @@ def generate_launch_description():
         DeclareLaunchArgument('fake_nav', default_value=''),
         DeclareLaunchArgument('fake_manip', default_value=''),
         DeclareLaunchArgument('scan_refine', default_value='false'),
+        DeclareLaunchArgument('encounter_yield', default_value='false'),
         OpaqueFunction(function=_setup),
     ])
