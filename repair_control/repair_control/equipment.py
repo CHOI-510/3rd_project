@@ -132,7 +132,7 @@ class EquipmentManager:
         return out
 
     # ── 명령
-    def command(self, eid: str, op: str, target: str = ''):
+    def command(self, eid: str, op: str, target: str = '', *, on_result=None):
         """→ (accepted, message). 수락하면 백그라운드 스레드에서 실행."""
         e = self.items.get(eid)
         if e is None:
@@ -174,7 +174,7 @@ class EquipmentManager:
             e.phase, e.message = '', ''
             if e.kind == 'lift':
                 e.position = 'moving'
-        threading.Thread(target=self._run, args=(e, op, target), daemon=True).start()
+        threading.Thread(target=self._run, args=(e, op, target, on_result), daemon=True).start()
         msg = f'{e.label} {e.command}'
         self.node.events.info(f'장비 {msg}')
         return True, msg
@@ -256,7 +256,7 @@ class EquipmentManager:
         if db is not None and hasattr(db, 'clear_equipment_locks'):
             db.clear_equipment_locks(e.id)
 
-    def _run(self, e, op, target):
+    def _run(self, e, op, target, on_result=None):
         def on_phase(p):
             e.phase = p
         t0 = time.time()
@@ -291,6 +291,9 @@ class EquipmentManager:
                     e.position = 'unknown'            # 중간에 멈춤 → 작업자 확인
         log = self.node.events.info if ok else self.node.events.warn
         log(f'장비 {e.label} {e.command} {"완료" if ok else "실패"}' + (f' · {msg}' if msg and not ok else ''))
+
+        if on_result is not None:
+            on_result((ok, msg))
 
     @staticmethod
     def _apply(e, op, target):
