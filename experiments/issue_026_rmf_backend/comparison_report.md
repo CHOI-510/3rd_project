@@ -16,3 +16,10 @@
 Run 보고서가 가리키는 logs/ 는 Git 제외라 검증한 PC 에만 있다.
 
 재현: repair_rmf 저장소의 `scripts/verify_control_backend.sh <이 checkout> <결과 디렉터리>`.
+
+## L3 WorkRequest 접수 감사
+
+[Run l3-request-admission.kLGUvqRy](l3_request_idempotency/REPORT.md)에서
+ROS 서비스 타입과 콜백, SQLite를 사용한 CPU/Fake 감사 12건과 전체 회귀
+145건을 확인했다. 기존 내부 이동 원장의 claim과 WorkRequest 접수는
+별도 경계다. WorkRequest 재전송 차단은 요청 ID 계약 부재로 BLOCKED다.
