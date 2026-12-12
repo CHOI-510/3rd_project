@@ -80,3 +80,35 @@ python3 tools/experiment/record_run.py run --experiment nav_validation --issue '
 ```
 
 최종 통합은 두 담당자가 확정한 완료 SHA 또는 사용자의 명시적 통합 지시 이후 진행한다. 해당 단계에서 센서 시작 인자, reset 훅, Jazzy 파라미터 타입 및 spawn/launch 변경을 먼저 검토한다.
+
+## 후속 독립 QA
+
+[후속 Run 비교표](experiments/nav_validation_followup/comparison_report.md) · [GPU 정차 및 센서 차단 절차](docs/NAV_GPU_QA.md)
+
+- **센서 담당, 초기화 회귀 확인** · Jazzy의 빈 리스트는 두 입력 모두 BYTE_ARRAY로 추론된다. YAML/launch_ros 검증은 STRING_ARRAY 및 DOUBLE_ARRAY 명시 선언으로 통과했고, 누락 입력은 ParameterUninitializedException으로 즉시 실패한다. 공분산 기본값은 비어 있지 않은 DOUBLE_ARRAY다. 수정 전 9c59049는 실 노드 생성 실패, 센서 후보 코드 82c539b는 동일 fixture로 성공했다. P1 손실 없이 후보의 EKF YAML 공분산 타입을 유지한다.
+- **Control 담당, 작업장 점유 및 온라인 판정** · RobotHandle.online은 양쪽 Action의 발견 여부로 판단한다. 네 대 등록 + robot3/4 팔만 실행에서 두 로봇은 OFFLINE, 지정 요청 및 자동 배정 모두 제외됐다. 서버가 발견되지만 Isaac 모드 불일치나 DriveGate fault로 goal을 거부하는 경우의 대기/배정 정책은 남아 있다. 관제의 기존 위치 표시에는 timestamp 유효성도 전달되지 않는다. 실제 주행 readiness를 제공하는 방식은 관제·Bringup 담당과 합의가 필요하다.
+- **Control 담당, 실패 뒤 예약** · reservations.go는 목표 예약 후 MoveTo 실패 시에도 목표 소유권을 유지한다. stock 초기 이동 실패에서 재현했고, 작업자 소환 및 충전소 복귀 후 해제됐다. 실패 위치가 불명확한 상황을 고려해 무조건 해제하지 않는다. 담당자는 남은 예약과 안전한 복구를 운영 UI에서 명확하게 표시하는 것을 검토한다.
+- **DB/GUI/Web 담당** · 두 작업장 동시 완료로 DB에 네 ID와 상태를 확인했다. 기존 SQLite 복사본의 미완료 T900은 실제 재시작 후 CANCELED. Qt 오프스크린으로 실 ROS 토픽의 네 행, OFFLINE, 작업 테이블을 확인했다. GUI는 화면을 표시하는 Qt 코드 경로와 상태의 pose 변경을 확인했으며 데스크톱 디스플레이는 미검증이다. Web은 별도 HTTP 및 WebSocket, 실제 작업 요청·취소, status와 서버 재시작을 확인했다. 실제 브라우저 화면은 미검증이다. Web launch의 TMPDIR 하위 고정 repair_web 디렉터리는 동시 실행 시 충돌할 수 있어 실험은 별도 TMPDIR를 사용했다.
+- **Bringup 담당** · DDS bench는 실제 최종 명령 topic을 사용하지만 TF는 fixture이며 Nav2·Isaac 실 주행 검증을 대신하지 않는다. 기준 5555c6f에서 후보 gate가 scan 기반 Collision Monitor 뒤의 cmd_vel_monitored를 읽고 cmd_vel을 단독 소유한다. GT 모드는 sensor_odom false가 기본이고 drive_mode heartbeat 일치를 요구한다. 최종 실행에서는 Isaac의 구독자 확인과 실제 속도 계측까지 필요하다.
+
+## RMF 읽기 전용 검토
+
+확인 SHA 4bd9bc195262c7e99df352f561a054017c4489a4. 이번 검증 브랜치의 RMF 백엔드는 스텁이다. RMF 브랜치에서는 fsm/reservations를 같은 직접 MoveTo 방식으로 제공하고 rmf를 별도 backend로 연결한다. RmfIo는 로봇별 MoveTo 상태와 취소 서비스를 구독/호출한다. Fake에서는 수신 시각을 기준으로 AMCL freshness를 검사하며 실주행용 TfPose는 AMCL 초기화, TF·filtered odom stamp, 시뮬레이션 clock과 수신 wall 진행을 함께 검사한다. 역점프 시 초기 측위를 재요구한다.
+
+- **우선 1** · 별도 Fleet Adapter repo의 확정 SHA, 등록/재등록 명단 및 Fleet graph 위치를 받아 robot1~4 namespace를 대조한다. Isaac 4대 스폰과 가동 Fleet 등록은 분리해서 검증한다. 단절 또는 게이트 차단 중 명령을 다시 내거나 stale pose를 현재 측위로 사용하는지 확인한다.
+- **우선 1** · 정상 완료는 RMF completed, 활성 MoveTo 없음 및 최신 pose 도착 조건을 확인한다. 실패·취소·timeout 시 RMF와 MoveTo의 취소가 각각 전달되고 정지 확인 전 원장·예약이 유지되는지 별도 adapter와 함께 시험한다.
+- **우선 2** · FSM 예약과 RMF 교통 스케줄의 소유권을 구분하고, RMF 장비 구역 잠금 전파와 목적지 경합을 확인한다. 로컬 Collision Monitor/DriveGate는 두 백엔드에서 활성 상태를 유지한다. 미검증 2대 Yield를 4대 또는 RMF의 경로 조율 수단으로 사용하지 않는다.
+
+위 항목은 소스 검토다. 별도 adapter lifecycle, 실제 OFFLINE/재접속, clock reset 후 재등록 및 GPU 주행은 NOT TESTED다.
+
+## 최종 통합 사전 점검
+
+사용자 제공 중간 HEAD는 센서 6b735be07411d5cf9190e8ee4345d52d20dc69a5와 Bringup 0e7a0c14ece8fb21ddcf1df5f83f4bbbeafeae62다. 최종 입력 SHA로 고정하지 않았다. 센서 쪽은 sensor_input.py, EKF YAML, wheel_odometry.py와 센서 테스트를 수정했다. Bringup은 run_sim.py, spawn.py, PC A/robot launch, MoveTo/terminal_alignment/DriveGate와 테스트를 수정했다. 양쪽 변경 경로 교집합은 확인 시점에 없었다. QA는 tools/experiment, docs 및 실험 기록만 변경한다.
+
+병합 전 최종 SHA로 경로 교집합과 semantic coupling을 다시 검사한다. run_sim.py에서 로봇별 SensorInput을 첫 reset 전에 만들고 물리 스텝에서 step(sim time), 리셋 시 reset(), 종료 시 close()를 호출하는지 확인한다. Isaac 플래그와 ROS sensor_odom, wheel YAML의 관절 순서와 IMU TF를 대조한다. 검증한 USD 행렬과 구름 반경의 공급이 필요하다. pc_a.launch.py를 명시적 실행 진입점으로 삼고 wrapper의 기본 두 대, 강제 Yield false 및 P0 wait/park·footprint 유지 여부를 확인한다.
+
+최종 SHA를 받은 후 별도 agent/nav-integration에서 독립 colcon/overlay, CPU, 2대 및 4대 Fake, 4대 등록·2대 가능 UI, 1→2→4 센서/TF, GT 회귀를 실행한다. 수정 파라미터 런타임, EKF 역점프 후 신규 epoch의 출력, 단절 시 MoveTo abort와 Nav2 취소, 최종 cmd_vel의 지속 차단, 복구 후 기존 goal 불재개, Isaac/ROS 모드 불일치를 단계별 체크로 유지한다. GPU Phase A/B 이후 실제 센서 시험을 시작한다.
+
+**Sensor, 높음 · reset 복구 재현.** Run d2555f0b에서 82c539b의 후보 EKF YAML로 초기 출력/TF를 확인한 뒤 동일 EKF 프로세스에 /clock 10 s대 → 1 s대와 새 epoch wheel/IMU 100쌍을 제공했다. 새 filtered odom이 돌아오지 않았다. 센서 담당자는 EKF 초기화/재시작 또는 공식 reset 경로를 검토하고 실제 새 stamp/TF와 새 goal만 허용되는 조건을 함께 시험한다. GPU와 실제 AMCL reset은 여전히 별도다.
+
+**MoveTo→Nav2 취소 전달, DDS bench 확인.** Run 4544dc85에서 후보 5555c6f MoveTo에 IMU를 끊었다. Nav2 stub의 실제 Action cancel을 확인했고 MoveTo는 ABORTED/success=false였다. 관측창 ≥0.8 wall s에 비영점 upstream 66건과 최종 영점 126건을 수집했다. 입력 재개 뒤 기존 Nav2 종료 확인 전 새 goal이 거절되고 기존 goal 속도가 재개되지 않았으며 종료 후 새 goal이 수락됐다. 모드 불일치는 e6e7d6e0에서 진입 거부와 최종 영점을 확인했다. 최종 SHA에서는 실제 Nav2와 Isaac 수신 경로에서 같은 조건을 반복한다.
