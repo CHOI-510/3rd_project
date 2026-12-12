@@ -70,7 +70,14 @@ def test_spawn_centers_match_amcl_homes():
 
 
 def test_missing_sensor_integration_fails_before_isaac_import():
-    result = subprocess.run([sys.executable, str(SIM / 'run_sim.py'), '--sensor-odom'],
+    entry = SIM / 'run_sim.py'
+    isolated = (
+        'import runpy, sys; '
+        'sys.modules["sensor_input"] = None; '
+        'sys.path.insert(0, sys.argv[1]); '
+        'del sys.argv[0:2]; runpy.run_path(sys.argv[0], run_name="__main__")'
+    )
+    result = subprocess.run([sys.executable, '-c', isolated, str(SIM), str(entry), '--sensor-odom'],
                             capture_output=True, text=True, check=False)
     assert result.returncode == 2
     assert 'unavailable until the Isaac sensor input module is integrated' in result.stderr
