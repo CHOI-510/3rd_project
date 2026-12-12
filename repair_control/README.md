@@ -3,7 +3,8 @@
 은정 · PC B. 작업 요청, 완료·취소, 소환, 재고 조정과 비상정지 서비스를 받는다. GUI·웹·CLI에는 `/control/status`를 발행하고 주행·팔·비전에 작업을 요청한다. [인터페이스](../docs/INTERFACES.md)
 
 `allocator.py`는 로봇을 배정하고, `task_manager.py`, `scenario_fsm.py`는 작업 상태와 실행을 관리한다.
-`inventory.py`, `events.py`는 재고와 알림 정책을 담당한다. `repair_database`는 관제가 전달한 내용을 저장한다.
+`inventory.py`, `events.py`는 재고와 알림 정책을, `equipment.py`는 리프트 · 지게차 · 차량 수동 조작(`/equipment/command`)을 담당한다.
+`reservations.py`는 장소 예약과 **장비 동선 구역 잠금**(차량 · 지게차가 움직이는 동안 로봇 진입 금지 · 로봇이 있으면 장비 명령 거절)을 같은 락으로 처리한다. [장비 · 동선 잠금](../docs/EQUIPMENT.md#동선-잠금-차량--지게차) `repair_database`는 관제가 전달한 내용을 저장한다.
 
 ```bash
 ros2 launch repair_bringup pc_b.launch.py gui:=false
@@ -16,3 +17,25 @@ ros2 run repair_control cli done T001  # 실제 반환된 작업 ID 사용
 기본 이동은 `reservations`다. `RmfBackend`는 실패를 반환하는 후속 작업이며 외부 `repair_rmf` 연동 예정이다. 장비 Action은 현재 관제 시나리오에 연결되어 있지 않다.
 
 완료 기준은 배정·예약·실패·취소·정지 테스트, 운반 → 정비 완료 → 회수 → 성공 smoke, 이력 기록이다. [테스트](../docs/TESTING.md)
+
+## 1차 목표 (12/14) · 은정
+
+0.5차 영상에서 나온 것 포함.
+
+- [x] **작업장 옆 대기 모드** (원래 설계 · 12/12 반영): 놓은 뒤 작업장 대기 칸(`workplaces.*.park`)으로 가서 WAITING · 로봇 유지 → 정비 완료 시 재배정 없이 같은 로봇이 회수. `locations.yaml` 의 `scenario.after_deliver: stay` (0.5차 축소판은 `return`). 운반 실패 · 취소 시 대기 칸 로봇도 충전소로
+- [x] 로봇별 AMCL 초기 위치 = 그 로봇 충전소 (`robot.launch.py` 가 nav2_params 사본을 만듦) · `pc_a.launch.py robots:=robot1,robot2`
+- [x] 관제 재시작 시 미완료 작업 정리 (12/12 · 시작할 때 DB 에 끝나지 않은 작업을 CANCELED 「관제 재시작으로 중단」으로 닫고 경고 알림 · 통계에 들어감)
+- [x] PICK 재시도 간격 · 재인식 (12/12 · 실패 후 `pick_retry_sec`(기본 2 s) · 2회차는 2배 기다렸다가 인식부터 다시 · 인식 실패/집기 실패 구분 로그 · 기다리는 중에도 취소 · 비상정지 즉시)
+- [x] 연결 없는 로봇 OFFLINE 표시 (12/12 · 주행 또는 팔 액션 서버가 안 보이면 「연결 없음」 · 표시만)
+- [x] 차량 · 지게차 동선 구역 잠금 · 거절 팝업 · 경고 띠 · 정비구역 공실/만실 (12/12)
+- [x] 배터리 모델 · `robots.yaml` 1차 값 (12/12 · 이동 0.05 %/s ≈ 33 분 · 충전 0.10 %/s · 자동 배정 기준 밑으로 떨어지면 / 다시 회복하면 알림 1번)
+- [ ] 재고 최소치 알림 (driver 0 / min 1 인데 알림 없음)
+- [ ] 완료 기준: `./test.sh --smoke` + 통합 장면 2대 동시 시나리오 · GUI 와 웹 상태 일치
+
+실행 순서 · 다른 파트 할 일: [docs/MERGE.md 「1차」](../docs/MERGE.md)
+
+- 1차 규칙: **정비구역당 진행 중 작업 1건** (같은 구역 두 번째 요청은 거절). 그래도 대기 칸이 남의 것이면 그 로봇은 대기 대신 복귀하고 회수는 재배정 (교착 방지).
+
+## 1차 이후
+
+장비 · 정비구역 연동(완료) → 동선 자동 대피(로봇 `YIELDING` · 대피 자리 · 복귀) → 입고 → 정비 → 출고 한 흐름 · 페어 작업(협동 A) · 관제 비전 알림 · `move_backend:=rmf`. [로드맵](../docs/ROADMAP.md)

@@ -14,5 +14,6 @@ setup(
     description='Optional simulation equipment scaffold', license='Apache-2.0',
     entry_points={'console_scripts': [
         'fake_equipment_server = repair_equipment.fake_equipment_server:main',
+        'equipment_bridge_server = repair_equipment.equipment_bridge_server:main',
     ]},
 )

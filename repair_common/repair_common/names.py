@@ -15,6 +15,7 @@ SUMMON = '/robot/summon'                 # Summon.srv              GUI → 관�
 INVENTORY_ADJUST = '/inventory/adjust'   # InventoryAdjust.srv     GUI → 관제
 ESTOP = '/control/estop'                 # std_srvs/SetBool        GUI → 관제
 DETECT = '/vision/detect'                # Detect.srv              관제 → 비전
+EQUIPMENT_COMMAND = '/equipment/command'  # EquipmentCommand.srv   GUI → 관제 (리프트 · 지게차 · 차량)
 
 # ── 로봇별 (namespace 상대 이름)
 MOVE_TO = 'move_to'                      # MoveTo.action           관제 → 주행
@@ -25,7 +26,9 @@ ARM_CMD = 'arm_cmd'                      # std_msgs/String     팔 서버 → Is
 ARM_RESULT = 'arm_result'                # std_msgs/String     Isaac → 팔 서버  "<id> ok" | "<id> fail <이유>"
 
 # ── 장비별 (namespace 상대 이름, optional)
-EQUIPMENT_TASK = 'equipment_task'        # EquipmentTask.action
+EQUIPMENT_TASK = 'equipment_task'        # EquipmentTask.action    관제 → 장비 (/lift_1/equipment_task 등)
+EQUIP_CMD = 'equip_cmd'                  # std_msgs/String  장비 bridge → Isaac  "<id> <op> [target]" | "<id> stop"
+EQUIP_RESULT = 'equip_result'            # std_msgs/String  Isaac → 장비 bridge  "<id> ok" | "<id> fail <이유>" | "<id> phase <text>"
 
 # ── Isaac 표준 토픽 (참고 · Isaac 쪽은 이 이름으로 OmniGraph 구성)
 ISAAC_CMD_VEL = 'cmd_vel'

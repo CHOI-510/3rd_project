@@ -65,3 +65,62 @@ def test_names_match_config():
     from repair_common import names
     for item in (names.PART_A, names.DRIVER, names.WASTE):
         assert item in LOCS['items']
+
+
+def test_workplace_parks_exist_and_unique():
+    seen = set()
+    for wp, d in LOCS['workplaces'].items():
+        for p in d.get('park', []):
+            assert p in PLACES, f'{wp}: park {p} 없음'
+            assert p not in seen, f'{p} 가 두 작업장에 있음'
+            seen.add(p)
+    assert (LOCS.get('scenario') or {}).get('after_deliver', 'return') in ('stay', 'return')
+
+
+def test_equipment_config():
+    from repair_common.config_loader import load_equipment
+    eq = load_equipment()['equipment']
+    lifts = {k for k, v in eq.items() if v['kind'] == 'lift'}
+    assert lifts, '리프트 없음'
+    for k, v in eq.items():
+        assert v['kind'] in ('lift', 'forklift', 'vehicle'), k
+        assert v.get('ops'), k
+        assert 'stop' not in v['ops'], f'{k}: stop 은 관제 공통 명령'
+        if v['kind'] == 'vehicle':
+            parking = set(load_equipment().get('parking') or [])
+            assert set(v['ops']['enter']) <= lifts, f'{k}.enter: 리프트 이름만'
+            assert set(v['ops']['exit']) <= parking, f'{k}.exit: 주차 자리 이름만'
+            assert v.get('start') in lifts | parking, f'{k}.start'
+    starts = [v['start'] for v in eq.values() if v['kind'] == 'vehicle']
+    assert len(starts) == len(set(starts)), '차량 시작 위치가 겹침'
+    for wp, d in LOCS['workplaces'].items():
+        if d.get('lift'):
+            assert d['lift'] in lifts, f'{wp}: lift {d["lift"]} 가 equipment.yaml 리프트가 아님'
+        if v['kind'] == 'forklift':
+            assert v.get('home'), k
+
+
+def test_zones_and_routes():
+    from repair_common.config_loader import load_equipment
+    zones = LOCS.get('zones') or {}
+    for z, c in zones.items():
+        for p in (c or {}).get('places') or []:
+            assert p in PLACES, f'{z}: places {p} 없음'
+            w = PLACES[p].get('wait')
+            assert w not in (c.get('places') or []), f'{z}: {p} 의 wait {w} 가 같은 구역 안'
+        rect = (c or {}).get('rect')
+        assert rect is None or (len(rect) == 4 and rect[0] < rect[2] and rect[1] < rect[3]), z
+    eq = load_equipment()
+    routes = eq.get('routes') or {}
+    lifts = {k for k, v in eq['equipment'].items() if v.get('kind') == 'lift'}
+    for lift, zs in (routes.get('vehicle') or {}).items():
+        assert lift in lifts, lift
+        assert all(z in zones for z in zs), zs
+    assert all(z in zones for z in routes.get('forklift') or [])
+    homes = {r['home'] for r in ROBOTS['robots'].values()}
+    for z, c in zones.items():                                  # 충전소가 동선 안이면 차가 영영 못 들어감
+        rect = (c or {}).get('rect')
+        for h in homes:
+            if rect:
+                x, y = PLACES[h]['x'], PLACES[h]['y']
+                assert not (rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]), f'{h} 가 {z} 안'

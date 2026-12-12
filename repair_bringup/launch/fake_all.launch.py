@@ -1,6 +1,7 @@
 """노트북 한 대로 전체 흐름 확인 (Isaac · Nav2 · YOLO 없이)
 
   ros2 launch repair_bringup fake_all.launch.py [gui:=false] [web:=true] [web_port:=8080] [reset_db:=false] [db_path:=/tmp/repair_fake.db]
+                                                [equipment:=true]   # 리프트 · 지게차 · 차량 fake
 
 fake 기록은 /tmp/repair_fake.db 에 따로 쌓이고, 실행할 때마다 새로 시작한다 (reset_db:=false 면 이어서).
 
@@ -12,6 +13,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -33,9 +35,9 @@ def _reset_db(context):
 def generate_launch_description():
     d = os.path.join(get_package_share_directory('repair_bringup'), 'launch')
 
-    def inc(name, **args):
-        return IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(d, name)),
-                                        launch_arguments=args.items())
+    def inc(name, condition=None, folder=d, **args):
+        return IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(folder, name)),
+                                        launch_arguments=args.items(), condition=condition)
 
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true'),
@@ -43,9 +45,12 @@ def generate_launch_description():
         DeclareLaunchArgument('web_port', default_value='8080'),
         DeclareLaunchArgument('reset_db', default_value='true'),
         DeclareLaunchArgument('db_path', default_value=FAKE_DB),
+        DeclareLaunchArgument('equipment', default_value='false'),
         OpaqueFunction(function=_reset_db),
         inc('pc_a.launch.py', use_fake='true'),
         inc('pc_c.launch.py', use_fake='true'),
+        inc('fake_equipment.launch.py', IfCondition(LaunchConfiguration('equipment')),
+            os.path.join(get_package_share_directory('repair_equipment'), 'launch')),
         inc('pc_b.launch.py', gui=LaunchConfiguration('gui'), web=LaunchConfiguration('web'),
             web_port=LaunchConfiguration('web_port'),
             db_path=LaunchConfiguration('db_path')),                   # fake 기록이 실제 DB 에 섞이지 않게

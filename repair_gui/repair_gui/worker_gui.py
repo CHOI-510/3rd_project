@@ -2,6 +2,7 @@
 
 보는 것: /control/status (로봇 · 작업 · 재고)
 하는 것: 작업 지시(자동 배정 / 로봇 지정) · 정비 완료 · 작업 취소 · 로봇 소환 · 재고 조정 · 비상정지
+        장비 조작 (리프트 1 · 2 올리기/내리기 · 지게차 부르기/꺼내기/내려놓기/복귀 · 차량 입고/출고 · equipment.yaml)
 모든 요청은 관제 서비스로만 보낸다. 로봇 노드를 직접 부르지 않는다.
 
 ROS 는 백그라운드 스레드에서 spin, 화면은 QTimer 로 300 ms 마다 최신 상태를 그린다.
@@ -17,12 +18,12 @@ import rclpy
 from PyQt5 import QtCore, QtGui, QtWidgets
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from repair_interfaces.msg import ItemRequest, RobotState, SystemStatus, TaskState
-from repair_interfaces.srv import InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
+from repair_interfaces.msg import BayState, EquipmentState, ItemRequest, RobotState, SystemStatus, TaskState
+from repair_interfaces.srv import EquipmentCommand, InventoryAdjust, Summon, TaskCancel, WorkDone, WorkRequest
 from std_srvs.srv import SetBool
 
 from repair_common import names
-from repair_common.config_loader import load_locations, load_robots
+from repair_common.config_loader import load_equipment, load_locations, load_robots
 
 ROBOT_STATE = {
     RobotState.CHARGING: ('충전 대기', '#2e9d5b'), RobotState.MOVING: ('이동', '#2f6fb2'),
@@ -30,7 +31,19 @@ ROBOT_STATE = {
     RobotState.PLACING: ('놓기', '#2f6fb2'), RobotState.WAITING: ('대기', '#d79a1e'),
     RobotState.BLOCKED: ('막힘', '#d79a1e'), RobotState.FAILED: ('실패', '#c8423b'),
     RobotState.ESTOP: ('비상정지', '#c8423b'),
+    RobotState.YIELDING: ('양보 중', '#d79a1e'), RobotState.OFFLINE: ('연결 없음', '#6b7a8c'),
 }
+EQUIP_STATE = {
+    EquipmentState.IDLE: ('대기', '#2e9d5b'), EquipmentState.BUSY: ('동작 중', '#2f6fb2'),
+    EquipmentState.FAILED: ('실패', '#c8423b'), EquipmentState.OFFLINE: ('연결 없음', '#6b7a8c'),
+}
+BAY_STATE = {
+    BayState.EMPTY: ('공실', '#6b7a8c'), BayState.PARKED: ('만실 · 대기', '#2e9d5b'),
+    BayState.IN_SERVICE: ('만실 · 정비 중', '#d79a1e'), BayState.MOVING: ('입출고 중', '#2f6fb2'),
+}
+POS_LABEL = {'lowered': '내려감', 'raised': '올라감', 'moving': '움직이는 중', 'unknown': '확인 필요'}
+OP_LABEL = {'raise': '올리기', 'lower': '내리기', 'goto': '부르기', 'pick': '꺼내기', 'place': '내려놓기',
+            'home': '복귀', 'enter': '입고', 'exit': '출고'}
 TASK_STATE = {
     TaskState.PREPARING: ('접수', '#6b7a8c'), TaskState.WORKING: ('진행', '#2f6fb2'),
     TaskState.ASSISTING: ('정비 중', '#d79a1e'), TaskState.SUCCESS: ('완료', '#2e9d5b'),
@@ -39,11 +52,34 @@ TASK_STATE = {
 }
 
 
+def move_banner(equipment, eq_cfg, routes, zones):
+    """움직이는 차량 · 지게차 → 경고 문구 목록 (웹 app.js moveBanner 와 같은 규칙)."""
+    def zl(ids):
+        return ' · '.join((zones.get(z) or {}).get('label', z) for z in ids or [])
+    out = []
+    for e in equipment:
+        if e.state != EquipmentState.BUSY:
+            continue
+        c = eq_cfg.get(e.equipment_id) or {}
+        name = c.get('label', e.equipment_id)
+        op, _, target = (e.command or '').partition(' ')
+        if c.get('kind') == 'vehicle' and op in ('enter', 'exit'):
+            lift = target if op == 'enter' else e.position
+            where = (eq_cfg.get(lift) or {}).get('label', lift)
+            area = zl((routes.get('vehicle') or {}).get(lift))
+            out.append(f'🚗 {name} {where} {"입고" if op == "enter" else "출고"} 중 — {area or "차량 동선"} 접근 금지')
+        elif c.get('kind') == 'forklift':
+            what = {'goto': '부르기', 'pick': '꺼내기', 'place': '내려놓기', 'home': '복귀'}.get(op, op or '이동')
+            out.append(f'🚜 {name} {what}{f"({target})" if target else ""} 중 — {zl(routes.get("forklift")) or "지게차 구역"} 접근 금지')
+    return out
+
+
 class GuiNode(Node):
     def __init__(self):
         super().__init__('worker_gui')
         self.status = None
         self.messages = deque(maxlen=50)          # 서비스 응답 → 화면 스레드로 전달
+        self.popups = deque(maxlen=10)            # 거절된 장비 명령 → 팝업 (로봇이 동선에 있음 등)
         self.create_subscription(SystemStatus, names.SYSTEM_STATUS, self._on_status, 10)
         self.cli = {
             'work': self.create_client(WorkRequest, names.WORK_REQUEST),
@@ -52,6 +88,7 @@ class GuiNode(Node):
             'summon': self.create_client(Summon, names.SUMMON),
             'inv': self.create_client(InventoryAdjust, names.INVENTORY_ADJUST),
             'estop': self.create_client(SetBool, names.ESTOP),
+            'equip': self.create_client(EquipmentCommand, names.EQUIPMENT_COMMAND),
         }
 
     def _on_status(self, msg):
@@ -63,7 +100,13 @@ class GuiNode(Node):
             self.messages.append('관제 연결 안 됨')
             return
         fut = cli.call_async(req)
-        fut.add_done_callback(lambda f: self.messages.append(getattr(f.result(), 'message', '응답 없음')))
+        fut.add_done_callback(lambda f: self._on_reply(key, f.result()))
+
+    def _on_reply(self, key, res):
+        msg = getattr(res, 'message', '응답 없음')
+        self.messages.append(msg)
+        if key == 'equip' and not getattr(res, 'accepted', True):
+            self.popups.append(msg)
 
 
 def _cell(text, color=None, bold=False):
@@ -78,10 +121,12 @@ def _cell(text, color=None, bold=False):
     return it
 
 
-def _table(headers):
+def _table(headers, fit=False):
     t = QtWidgets.QTableWidget(0, len(headers))
     t.setHorizontalHeaderLabels(headers)
     t.horizontalHeader().setStretchLastSection(True)
+    if fit:                                      # 상태판: 가로 스크롤 없이 칸 너비에 맞춤
+        t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
     t.verticalHeader().setVisible(False)
     t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
     t.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
@@ -94,8 +139,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node = node
         self.locs = load_locations()
         self.robot_ids = list(load_robots()['robots'])
+        eq = load_equipment()
+        self.eq_cfg, self.routes = eq.get('equipment') or {}, eq.get('routes') or {}
         self.setWindowTitle('정비소 로봇 관제 · B2')
-        self.resize(1400, 820)
+        self.resize(1500, 840)
 
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
@@ -118,10 +165,19 @@ class MainWindow(QtWidgets.QMainWindow):
         top.addWidget(self.estop_btn)
         v.addLayout(top)
 
+        # ── 차량 · 지게차 이동 중 경고 띠 (사람 · 로봇 모두 동선에서 비켜야 함)
+        self.move_banner = QtWidgets.QLabel()
+        self.move_banner.setAlignment(QtCore.Qt.AlignCenter)
+        self.move_banner.setStyleSheet('background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ffc928,stop:1 #ffb000);'
+                                       'color:#3a2a00;font-size:16px;font-weight:800;padding:8px;'
+                                       'border:2px solid #3a2a00;border-radius:6px')
+        self.move_banner.hide()
+        v.addWidget(self.move_banner)
+
         grid = QtWidgets.QHBoxLayout()
         v.addLayout(grid, 1)
 
-        # ── 왼쪽: 작업 지시 · 소환
+        # ── 조작: 작업 지시 · 소환 · 장비 조작 (화면 오른쪽에 놓임)
         left = QtWidgets.QVBoxLayout()
         grid.addLayout(left, 1)
 
@@ -157,6 +213,28 @@ class MainWindow(QtWidgets.QMainWindow):
         btn.clicked.connect(self.on_summon)
         f.addRow(btn)
         left.addWidget(g)
+
+        g = QtWidgets.QGroupBox('장비 조작')
+        f = QtWidgets.QFormLayout(g)
+        for eid, c in (load_equipment().get('equipment') or {}).items():
+            row = QtWidgets.QHBoxLayout()
+            ops = c.get('ops') or {}
+            for op in ops:                               # 명령마다 equipment.yaml 의 ops[명령] 만 선택지로
+                cb = None
+                if ops[op]:
+                    cb = QtWidgets.QComboBox()
+                    cb.addItems(ops[op])
+                    row.addWidget(cb, 1)
+                b = QtWidgets.QPushButton(OP_LABEL.get(op, op))
+                b.clicked.connect(lambda _, e=eid, o=op, cb=cb, need=bool(ops[op]):
+                                  self.on_equipment(e, o, cb.currentText() if (cb and need) else ''))
+                row.addWidget(b, 1)
+            b = QtWidgets.QPushButton('정지')
+            b.setStyleSheet('color:#c8423b')
+            b.clicked.connect(lambda _, e=eid: self.on_equipment(e, 'stop', ''))
+            row.addWidget(b, 1)
+            f.addRow(c.get('label', eid), row)
+        left.addWidget(g)
         left.addStretch()
 
         # ── 가운데: 작업 현황
@@ -178,18 +256,32 @@ class MainWindow(QtWidgets.QMainWindow):
         gl.addLayout(row)
         mid.addWidget(g)
 
-        # ── 오른쪽: 로봇 상태 · 재고
+        # ── 상태판: 로봇 상태 · 정비구역 · 장비 상태 · 재고 (화면 왼쪽에 놓임)
         right = QtWidgets.QVBoxLayout()
         grid.addLayout(right, 2)
         g = QtWidgets.QGroupBox('로봇 상태')
         gl = QtWidgets.QVBoxLayout(g)
-        self.robot_table = _table(['로봇', '상태', '배터리', '위치', '작업'])
+        self.robot_table = _table(['로봇', '상태', '배터리', '위치', '작업'], fit=True)
+        self.robot_table.setMinimumHeight(185)                 # 4 ~ 5 줄이 스크롤 없이 보이게
         gl.addWidget(self.robot_table)
+        right.addWidget(g, 1)
+
+        g = QtWidgets.QGroupBox('정비구역')
+        gl = QtWidgets.QVBoxLayout(g)
+        self.bay_table = _table(['구역', '상태', '차량', '리프트', '작업'], fit=True)
+        gl.addWidget(self.bay_table)
+        right.addWidget(g, 1)
+
+        g = QtWidgets.QGroupBox('장비 상태')
+        gl = QtWidgets.QVBoxLayout(g)
+        self.equip_table = _table(['장비', '상태', '위치', '화물', '명령 · 단계'], fit=True)
+        self.equip_table.setMinimumHeight(185)                 # 4 ~ 5 줄이 스크롤 없이 보이게
+        gl.addWidget(self.equip_table)
         right.addWidget(g, 1)
 
         g = QtWidgets.QGroupBox('재고')
         gl = QtWidgets.QVBoxLayout(g)
-        self.inv_table = _table(['품목', '보관 위치', '수량', '최소'])
+        self.inv_table = _table(['품목', '보관 위치', '수량', '최소'], fit=True)
         gl.addWidget(self.inv_table)
         row = QtWidgets.QHBoxLayout()
         for label, d in (('입고 +1', 1), ('출고 -1', -1)):
@@ -207,6 +299,12 @@ class MainWindow(QtWidgets.QMainWindow):
         gl.addWidget(self.stats)
         gl.addWidget(self.alerts)
         mid.addWidget(g)
+
+        # 배치: 왼쪽 = 보기 (로봇 · 정비구역 · 장비 · 재고) · 가운데 = 작업 현황 · 알림 · 오른쪽 = 누르기 (지시 · 소환 · 장비 조작)
+        for lay in (left, mid, right):
+            grid.removeItem(lay)
+        for lay, stretch in ((right, 5), (mid, 4), (left, 0)):   # 조작 칸은 버튼 최소 폭만, 남는 폭은 상태판 · 현황에
+            grid.addLayout(lay, stretch)
 
         self.statusBar().showMessage('준비')
         self.timer = QtCore.QTimer(self)
@@ -253,6 +351,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.node.call('inv', InventoryAdjust.Request(item=self.inv_table.item(row, 0).text(), delta=delta))
 
+    def on_equipment(self, eid, op, target):
+        self.node.call('equip', EquipmentCommand.Request(equipment_id=eid, operation=op, target=target))
+
     def on_estop(self, on):
         self.node.call('estop', SetBool.Request(data=on))
 
@@ -260,9 +361,17 @@ class MainWindow(QtWidgets.QMainWindow):
     def refresh(self):
         while self.node.messages:
             self.statusBar().showMessage(self.node.messages.popleft(), 5000)
+        while self.node.popups:                  # 모달 대신 show() → 화면 갱신 타이머가 멈추지 않게
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, '장비 명령 거절',
+                                        self.node.popups.popleft(), QtWidgets.QMessageBox.Ok, self)
+            box.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            box.show()
         s = self.node.status
         if s is None:
             return
+        lines = move_banner(getattr(s, 'equipment', []), self.eq_cfg, self.routes, self.locs.get('zones') or {})
+        self.move_banner.setText('\n'.join(lines))
+        self.move_banner.setVisible(bool(lines))
         self.conn.setText('● 관제 연결됨')
         self.conn.setStyleSheet('color:#2e9d5b;font-weight:700')
 
@@ -274,6 +383,25 @@ class MainWindow(QtWidgets.QMainWindow):
                                    _cell(f'{r.battery:.0f}%', bat_color), _cell(r.location),
                                    _cell(r.task_id or '-')]):
                 self.robot_table.setItem(i, j, c)
+
+        equip = list(getattr(s, 'equipment', []))
+        self.equip_table.setRowCount(len(equip))
+        for i, e in enumerate(equip):
+            text, color = EQUIP_STATE.get(e.state, (str(e.state), None))
+            detail = ' · '.join(x for x in (e.command, e.phase if e.state == EquipmentState.BUSY else e.message) if x)
+            for j, c in enumerate([_cell(e.label or e.equipment_id, bold=True), _cell(text, color, True),
+                                   _cell(e.position or '-'), _cell('적재' if e.holding else '-'),
+                                   _cell(detail or '-')]):
+                self.equip_table.setItem(i, j, c)
+
+        bays = list(getattr(s, 'bays', []))
+        self.bay_table.setRowCount(len(bays))
+        for i, b in enumerate(bays):
+            text, color = BAY_STATE.get(b.state, (str(b.state), None))
+            for j, c in enumerate([_cell(b.workplace, bold=True), _cell(text, color, True), _cell(b.vehicle_id or '-'),
+                                   _cell(POS_LABEL.get(b.lift_position, b.lift_position or '-')),
+                                   _cell(b.task_id or '-')]):
+                self.bay_table.setItem(i, j, c)
 
         sel = self.task_table.currentRow()
         tasks = list(reversed(s.tasks))
