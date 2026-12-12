@@ -124,3 +124,15 @@ def test_arm_not_confirmed_folded_blocks_driving(robot, monkeypatch):
     robot.arm_safe = True                                                   # 작업자 확인(소환) 후
     robot._pp.send_goal_async = lambda g: Fut(result('stopped'), 0.0)
     assert robot.place('driver', 'tray') is False and robot.arm_safe is True   # 접힘까지 확인된 정지는 주행 가능
+
+
+def test_offline_shows_in_status_but_keeps_internal_state(robot):
+    from repair_interfaces.msg import RobotState
+    robot._move.ready = False
+    assert robot.to_msg().state == RobotState.OFFLINE
+    assert robot.state == RobotState.CHARGING            # 다시 뜨면 원래 상태로
+    robot._move.ready = True
+    assert robot.to_msg().state == RobotState.CHARGING
+    robot._move.ready = False
+    robot.state = RobotState.ESTOP
+    assert robot.to_msg().state == RobotState.ESTOP      # 비상정지 표시가 우선

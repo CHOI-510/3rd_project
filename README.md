@@ -102,7 +102,7 @@ GUI와 웹은 `/control/status`를 구독하고 `/work/request` 등 관제 서�
 | **지환** | 손목 카메라 토픽 · `detect_server.py` 진짜 구현 · 실제 파지 (`grasp_mode: physics`) · 놓을 곳 prim 기준 놓기 |
 | **우현** | robot1 · 2 Nav2 동시 주행 (여유 되면 4대) · `stock` · `waste` · `*_wait` 실제 좌표 · 작업장 대기 칸 2개 · 라이다 팔 필터 |
 | **상엽** | 4대 spawn 확인 · 장면에 부품A · 드라이버 · 폐부품과 놓을 곳 prim 배치 · 드라이버 에셋 → 리프트 2대 · 지게차 Isaac 구현 ([장비](docs/EQUIPMENT.md)) |
-| **은정** | 재시작 시 작업 정리 · 재시도 간격 · OFFLINE 표시 · 배터리 값 · 재고 알림 (대기 모드 · 장비 · 정비구역 · 1차 launch 는 완료) |
+| **은정** | 재시작 시 작업 정리 · 재시도 간격 · 배터리 값 · 재고 알림 (대기 모드 · 장비 · 정비구역 · 1차 launch · 동선 잠금 · OFFLINE 표시는 완료) |
 
 0.5차 (12/11 · robot1 · 소환 방식 축소판 한 사이클 SUCCESS · 팀 내부적으로는 0.3차) 기록은 [MERGE.md 「기록」](docs/MERGE.md#기록--05차-1211--성공).
 

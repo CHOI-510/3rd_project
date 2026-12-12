@@ -8,7 +8,8 @@
 const DEMO = new URLSearchParams(location.search).has('demo');
 const ROBOT_STATE = [
   ['충전 대기', '#1e8a4c'], ['이동', '#1f5fbf'], ['인식', '#5b3aa6'], ['집기', '#1f5fbf'], ['놓기', '#1f5fbf'],
-  ['대기', '#b7791f'], ['막힘', '#b7791f'], ['실패', '#c8362f'], ['비상정지', '#c8362f']];
+  ['대기', '#b7791f'], ['막힘', '#b7791f'], ['실패', '#c8362f'], ['비상정지', '#c8362f'],
+  ['양보 중', '#b7791f'], ['연결 없음', '#5b6b82']];
 const TASK_STATE = [
   ['접수', '#5b6b82', '#eef2f7'], ['진행 중', '#1a54a8', '#e6effc'], ['정비 중', '#8a5a00', '#fff0c2'],
   ['완료', '#1e6b3f', '#e4f5ea'], ['실패', '#a3312a', '#fde8e6'], ['로봇 배정 대기', '#8a5a00', '#fff0c2'],
@@ -240,7 +241,7 @@ function render() {
   const s = status; if (!s) return;
   const robots = s.robots || [], tasks = s.tasks || [], inv = s.inventory || [];
   const active = tasks.filter((t) => t.state < 3 || t.state === 5);
-  $('cRobots').innerHTML = `가동 로봇 <b>${robots.filter((r) => r.state !== 7 && r.state !== 8).length}</b> / ${robots.length}`;
+  $('cRobots').innerHTML = `가동 로봇 <b>${robots.filter((r) => ![7, 8, 10].includes(r.state)).length}</b> / ${robots.length}`;
   $('cTasks').innerHTML = `진행 작업 <b>${active.length}</b>`;
   const low = inv.filter((i) => i.count <= i.min_count);
   $('cStock').hidden = !low.length; $('cStock').textContent = `재고 경고 ${low.length}`;

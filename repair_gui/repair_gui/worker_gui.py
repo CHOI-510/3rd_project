@@ -31,6 +31,7 @@ ROBOT_STATE = {
     RobotState.PLACING: ('놓기', '#2f6fb2'), RobotState.WAITING: ('대기', '#d79a1e'),
     RobotState.BLOCKED: ('막힘', '#d79a1e'), RobotState.FAILED: ('실패', '#c8423b'),
     RobotState.ESTOP: ('비상정지', '#c8423b'),
+    RobotState.YIELDING: ('양보 중', '#d79a1e'), RobotState.OFFLINE: ('연결 없음', '#6b7a8c'),
 }
 EQUIP_STATE = {
     EquipmentState.IDLE: ('대기', '#2e9d5b'), EquipmentState.BUSY: ('동작 중', '#2f6fb2'),
