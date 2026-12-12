@@ -75,6 +75,16 @@ def spawn_world(cfg):
         # The EKF owns odom -> base_link. Disable that one publisher in older
         # copies of the shared scene as well, while keeping odom and laser TF.
         stage = get_current_stage()
+        if cfg.get('physics_lidar'):
+            from pxr import Sdf
+            with Usd.EditContext(stage, stage.GetSessionLayer()):
+                for robot in cfg.get('robots', []):
+                    graph = robot.get('graph')
+                    if graph:
+                        for node in ('Scan', 'LidarRender'):
+                            prim = stage.GetPrimAtPath(f'{graph}/{node}')
+                            if prim and prim.IsActive():
+                                prim.CreateAttribute('inputs:enabled', Sdf.ValueTypeNames.Bool, custom=False).Set(False)
         odom_tf = stage.GetPrimAtPath('/World/Robot1ROS2/OdomTF')
         if odom_tf and odom_tf.IsActive():
             with Usd.EditContext(stage, stage.GetSessionLayer()):

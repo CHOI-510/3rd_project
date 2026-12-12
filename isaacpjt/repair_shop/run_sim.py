@@ -17,7 +17,11 @@ from isaacsim import SimulationApp
 parser = argparse.ArgumentParser(description='Run the Isaac repair shop scene')
 parser.add_argument('--headless', action='store_true', help='Run without opening the Isaac GUI')
 parser.add_argument('--robots', help='Comma-separated robot names from sim_config.yaml')
+parser.add_argument('--physics-lidar', action='store_true',
+                    help='Use PhysX planar scans with the USD scene delegate')
 args, kit_args = parser.parse_known_args()
+if args.physics_lidar:
+    kit_args.append('--/app/useFabricSceneDelegate=false')
 simulation_app = SimulationApp({
     'headless': args.headless,
     'enable_motion_bvh': True,
@@ -127,6 +131,7 @@ def main():
         select_robots(cfg, args.robots)
     except ValueError as exc:
         parser.error(str(exc))
+    cfg['physics_lidar'] = args.physics_lidar
     world = spawn_world(cfg)                 # 환경 · 로봇 · 품목 (spawn_from_config: false 면 env_usd 만)
     equip_cfg = {}
     if cfg.get('equipment'):                 # 리프트 등 장비는 Play 전에 장면에 불러온다 (equipment_link · lift_setup)
@@ -137,6 +142,16 @@ def main():
             build_robot_graph(robot, cfg)    # 로봇별 ROS2 Bridge OmniGraph (namespace 적용)
     world.reset()
     arms = [RobotArm(world, r, cfg) for r in cfg['robots']]
+    lidars = []
+    if args.physics_lidar:
+        import omni.usd
+        from physics_lidar import PhysicsLidar
+        stage = omni.usd.get_context().get_stage()
+        for arm in arms:
+            try:
+                lidars.append(PhysicsLidar(arm.link.node, stage, arm.rcfg))
+            except (KeyError, ValueError) as exc:
+                print(f'[run_sim] {arm.rcfg["name"]} PhysX scan 비활성화: {exc}', flush=True)
     equipment = []
     if equip_cfg:                            # 리프트 · 지게차 · 차량 명령 수신 (/<장비>/equip_cmd)
         from equipment_link import EquipmentRunner
@@ -148,6 +163,8 @@ def main():
         if world.is_playing():
             for a in arms:
                 a.step()
+            for lidar in lidars:
+                lidar.step(world.current_time)
         sim_time = world.current_time if world.is_playing() else None
         for e in equipment:
             e.step(sim_time)
