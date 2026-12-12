@@ -35,11 +35,15 @@
 | Run ID | 조건 | 결과 | 한계 |
 |---|---|---|---|
 | `run_20261212T140543940627Z_jeong-xps_issue_022_nav_handoff_2bdc1355` | 좌표 수정 전 CPU unit | FAIL: stock/wait 중심 간격 0m, 104 passed / 1 failed | 실패 진단 보존 |
-| `run_20261212T140757445412Z_jeong-xps_issue_022_nav_handoff_8b4d02e5` | localhost domain 177 smoke | unit 105 passed; smoke FAIL | `repair_control` overlay 미빌드 |
+| `run_20261212T140757445412Z_jeong-xps_issue_022_nav_handoff_8b4d02e5` | localhost domain 177 smoke | unit 105 passed; smoke FAIL | 실행 셸에서 workspace overlay를 source하지 않음. 기존의 미빌드 판단은 부정확 |
 | `run_20261212T140843436160Z_jeong-xps_issue_022_nav_handoff_85732811` | ROS Jazzy sourced Nav test | collection FAIL | ROS `geometry_msgs` 미설치 |
 | `run_20261212T141423333904Z_jeong-xps_issue_022_nav_handoff_a631e8da` | lift_1 wait footprint 후보 | FAIL: 430/1,927 samples occupied | 실패 설정/로그 보존 |
 | `run_20261212T141513767563Z_jeong-xps_issue_022_nav_handoff_6b252f83` | 수정한 wait/park footprint | PASS: 9 poses × 1,927 samples, 모두 free/inside | 정적 map만 |
 | `run_20261212T141528430681Z_jeong-xps_issue_022_nav_handoff_9c098218` | 최종 CPU 회귀 | PASS: 106 repo tests + 6 encounter geometry tests + map 검사 | GPU physics 미실행 |
+| `run_20261212T144134432074Z_jeong-xps_issue_022_nav_handoff_a87686e6` | domain 156, ROS/overlay source 후 smoke | unit 106 passed; smoke FAIL | 기본 `~/.ros/log` 쓰기 불가 |
+| `run_20261212T144232748054Z_jeong-xps_issue_022_nav_handoff_562ea36d` | ROS log 경로 `/tmp`, isolated DDS | unit 106 passed; smoke FAIL | 임시 XML 프로토콜 값 오류 및 sandbox UDP 제한 |
+| `run_20261212T144414268533Z_jeong-xps_issue_022_nav_handoff_ea6ff757` | rebuilt overlay, domain 156, localhost-only | PASS: unit 106, fake scenario SUCCESS, wall 152.822s | fake only; physics/GPU 미실행 |
+| `run_20261212T144727639574Z_jeong-xps_issue_022_nav_handoff_d845f457` | `colcon build --symlink-install` | PASS: 12 packages, 10.7s; 3 package prefix 확인 | setuptools의 pytest-repeat warning은 있었으나 exit 0 |
 
 재현 스크립트는 `tools/experiment/check_location_footprints.py`다. 가정한 1.2m×1.0m 회전 footprint를 0.025m 간격으로 표본화했다. 정적 occupancy 결과는 전체 경로, 동적 장애물 및 실제 안전을 증명하지 않는다. 실제 주행/양보는 GPU_VALIDATION_PENDING이다.
 

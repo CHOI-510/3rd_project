@@ -20,13 +20,17 @@
 
 - `run_20261212T140543940627Z_jeong-xps_issue_022_nav_handoff_2bdc1355`: 변경 전 실패 증거. `stock`과 `stock_wait`가 0m로 동일함을 확인. 104 passed, 1 failed.
 - `run_20261212T140721736838Z_jeong-xps_issue_022_nav_handoff_3035d656`: 변경 후 `./test.sh` 105 passed. Navigation 전체 수집은 설치된 ROS에 `geometry_msgs` Python 모듈이 없어 중단됨.
-- `run_20261212T140757445412Z_jeong-xps_issue_022_nav_handoff_8b4d02e5`: localhost 전용 DDS, domain 177로 `./test.sh --smoke` 시도. 단위 105 passed, smoke는 미빌드 overlay에서 `repair_control` 패키지를 찾지 못해 실패.
+- `run_20261212T140757445412Z_jeong-xps_issue_022_nav_handoff_8b4d02e5`: 이전 시도는 테스트 셸에서 workspace overlay를 source하지 않았다. 당시 `repair_control` 탐색 실패를 미빌드로 단정한 기록은 부정확했다.
 - `run_20261212T140843436160Z_jeong-xps_issue_022_nav_handoff_85732811`: ROS Jazzy를 source해도 `geometry_msgs`가 설치되어 있지 않아 navigation 전체 테스트 수집 불가.
 - `run_20261212T140930544534Z_jeong-xps_issue_022_nav_handoff_d6c7d11e`: `./test.sh` 105 passed, encounter geometry 6 passed.
 - `run_20261212T141123316913Z_jeong-xps_issue_022_nav_handoff_1ce5128b`: wait/park 9개, 각 1,927개 footprint 표본에서 occupied/unknown/out-of-map 모두 0. 정적 점유 지도 검사이며 물리 안전 증거는 아니다.
 - `run_20261212T141423333904Z_jeong-xps_issue_022_nav_handoff_a631e8da`: lift_1 wait 후보 430/1,927 표본이 occupied로 실패. 실패 설정과 로그 보존.
 - `run_20261212T141513767563Z_jeong-xps_issue_022_nav_handoff_6b252f83`: wait 후보 수정 후 정적 footprint map 검사 통과.
 - `run_20261212T141528430681Z_jeong-xps_issue_022_nav_handoff_9c098218`: 최종 `./test.sh` 106 passed, encounter geometry 6 passed, footprint 검사 통과.
+- `run_20261212T144134432074Z_jeong-xps_issue_022_nav_handoff_a87686e6`: ROS 및 overlay를 같은 셸에서 source하고 domain 156 localhost smoke. 단위 106 passed; smoke는 `~/.ros/log` 쓰기 권한 오류로 실패.
+- `run_20261212T144232748054Z_jeong-xps_issue_022_nav_handoff_562ea36d`: ROS 로그 경로를 `/tmp`로 옮겼지만 임시 Fast DDS XML의 protocol 값 오류와 sandbox socket 제한으로 실패.
+- `run_20261212T144727639574Z_jeong-xps_issue_022_nav_handoff_d845f457`: 전체 12개 package `colcon build --symlink-install` 성공, `repair_control/navigation/bringup` prefix 확인.
+- `run_20261212T144414268533Z_jeong-xps_issue_022_nav_handoff_ea6ff757`: 재빌드 후 XML 없이 localhost-only로 분리하고 socket 권한을 받아 재검증. `./test.sh --smoke` 성공: unit 106 passed, fake 시나리오 `SUCCESS`, wall 152.822s. 물리/시뮬레이션 성공을 뜻하지 않는다.
 - Run 폴더는 `experiments/issue_022_nav_handoff/`에 보존했다. 모든 Run은 CPU/mock/static이며 Isaac Sim/실물 물리 시험이 아니다.
 
 ## GPU_VALIDATION_PENDING
@@ -48,7 +52,7 @@ ROS_DOMAIN_ID=138 ros2 launch repair_bringup pc_a.launch.py robots:=robot1,robot
 
 ## 후속 범위
 
-- P1 IMU, wheel_states, wheel odometry, sensor EKF 및 비교 도구: 미착수.
+- P1 IMU, wheel_states, wheel odometry, sensor EKF 및 비교 도구: P0 handoff 시점에는 미착수. 진행 내용은 센서 브랜치의 이 문서 하단 참조.
 - P2 4대 구성 확장 및 GPU 시험 수집 자동화: 미착수. 자동 양보 4대 확장은 제외.
 - 센서 작업은 아래 별도 `feat-sensor-odom` 브랜치에서 이어간다.
 
