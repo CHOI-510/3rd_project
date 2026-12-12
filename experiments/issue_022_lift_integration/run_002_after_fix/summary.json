@@ -1,0 +1,10 @@
+{
+  "status": "PASS",
+  "raise_lower_commands": 9,
+  "ok": 9,
+  "stop_confirmations": 1,
+  "lift_1_simultaneous_raise_m": 0.4451224,
+  "lift_2_simultaneous_raise_m": 0.4437932,
+  "stop_m": 0.1385465,
+  "sonata_travel_m": 0.4451268
+}

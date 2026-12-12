@@ -6,7 +6,7 @@
   - spawn_lift(): 통합 장면은 파일을 고치지 않고, run_sim 이 Play 전에 데모 장면의 설정 끝난 리프트(+차량)를
     Station1 · Station2 자리에 '참조로 불러온다' (장면 USD 는 바이너리라 병합 안 됨 → 세션 중에만 · 저장 안 함)
   - Station 자리의 임시 상자(LiftBase · LiftPost0/1 · Car 상자)는 끈다
-  - 높이는 원본처럼 PhysX 강체 위치로 읽는다 (carriage_height)
+  - 조인트 위치는 PhysX 강체의 실제 포즈와 조인트 앵커로 계산한다 (LiftJoint)
 
 sim_config.yaml
   equipment:
@@ -115,6 +115,41 @@ def add_car(stage, car: Sdf.Path, pads):
     UsdPhysics.MassAPI.Apply(xf.GetPrim()).CreateMassAttr(1500.0)
 
 
+def _configure_vehicle_contact(stage, car, base):
+    """Keep the Sonata on the four pads with a flat underside contact surface."""
+    fixed = base.AppendChild('car_lift_body')
+    UsdPhysics.FilteredPairsAPI.Apply(car).CreateFilteredPairsRel().AddTarget(fixed)
+    carriage = stage.GetPrimAtPath(base.AppendChild('car_lift_carriage'))
+    pads = [p for p in carriage.GetChildren() if p.GetName().startswith('LiftPad')]
+    if len(pads) != 4:
+        raise ValueError(f'{carriage.GetPath()}: expected four lift pads')
+
+    # The authored wheel, door and body colliders retain their external
+    # contacts. Only their contacts against the lift pads use this flat proxy.
+    parts = [p.GetPath() for p in Usd.PrimRange(car) if p.HasAPI(UsdPhysics.CollisionAPI)]
+    cache = UsdGeom.XformCache()
+    to_car = cache.GetLocalToWorldTransform(car).GetInverse()
+    tops = []
+    for pad in pads:
+        UsdPhysics.FilteredPairsAPI.Apply(pad).CreateFilteredPairsRel().SetTargets(parts)
+        top = Gf.Vec3d(0, 0, UsdGeom.Cylinder(pad).GetHeightAttr().Get() / 2)
+        tops.append((cache.GetLocalToWorldTransform(pad) * to_car).Transform(top))
+
+    mins = [min(p[i] for p in tops) for i in range(3)]
+    maxs = [max(p[i] for p in tops) for i in range(3)]
+    thickness, pad_margin, clearance = 0.06, 0.12, 0.008
+    proxy = UsdGeom.Cube.Define(stage, car.GetPath().AppendChild('LiftUndersideCollider'))
+    proxy.CreateSizeAttr(1.0)
+    proxy.CreateVisibilityAttr('invisible')
+    proxy.AddTranslateOp().Set(Gf.Vec3d(
+        (mins[0] + maxs[0]) / 2, (mins[1] + maxs[1]) / 2,
+        maxs[2] + clearance + thickness / 2,
+    ))
+    proxy.AddScaleOp().Set(Gf.Vec3f(maxs[0] - mins[0] + 2 * pad_margin,
+                                   maxs[1] - mins[1] + 2 * pad_margin, thickness))
+    UsdPhysics.CollisionAPI.Apply(proxy.GetPrim())
+
+
 def spawn_lift(stage, eid: str, spawn: dict):
     """통합 장면의 Station 자리에 리프트를 불러온다. Play 전에 부른다.
 
@@ -132,9 +167,9 @@ def spawn_lift(stage, eid: str, spawn: dict):
     if spawn.get('car'):
         car = UsdGeom.Xform.Define(stage, root.AppendChild('Car'))
         car.GetPrim().GetReferences().AddReference(src, '/World/LiftSonata')
-        placeholder = spawn.get('car_placeholder')
-        if placeholder and stage.GetPrimAtPath(placeholder):
-            stage.GetPrimAtPath(placeholder).SetActive(False)
+    placeholder = spawn.get('car_placeholder')
+    if placeholder and stage.GetPrimAtPath(placeholder):
+        stage.GetPrimAtPath(placeholder).SetActive(False)
 
     # 리프트 중심을 Station 중심에, 바닥을 z=0 에 (데모 장면 좌표 → 통합 장면 좌표)
     bbox = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
@@ -152,21 +187,67 @@ def spawn_lift(stage, eid: str, spawn: dict):
     joint = base.AppendChild('LiftPrismaticJoint')
     assert stage.GetPrimAtPath(joint), f'{src} 의 리프트에 LiftPrismaticJoint 없음 (carlift_test.py 를 한 번 돌려 저장해야 함)'
     # 데모 장면은 검증 때 '올린 상태(0.45)' 로 저장돼 있다 → 시작은 내린 상태
-    UsdPhysics.DriveAPI(stage.GetPrimAtPath(joint), 'linear').GetTargetPositionAttr().Set(0.0)
+    drive = UsdPhysics.DriveAPI(stage.GetPrimAtPath(joint), 'linear')
+    drive.GetTargetPositionAttr().Set(0.0)
+    if spawn.get('car'):
+        _configure_vehicle_contact(stage, car.GetPrim(), base)
+        # The original 4e5 drive sags about 43 mm under the Sonata.
+        # 3.5e6 keeps the static error of the 1,740 kg load under 10 mm.
+        drive.GetStiffnessAttr().Set(3_500_000.0)
+        drive.GetDampingAttr().Set(120_000.0)
     return {'joint': str(joint), 'carriage': str(base.AppendChild('car_lift_carriage'))}
 
 
-def carriage_height(path: str):
-    """캐리지 높이 (PhysX 강체 위치 · 원본 carlift_test 와 같은 방식). 시뮬 전이면 USD 값."""
-    try:
+class LiftJoint:
+    """Read a prismatic joint from its two live PhysX body poses."""
+
+    def __init__(self, stage, joint_path, carriage_path):
+        self.path = joint_path
+        joint = UsdPhysics.PrismaticJoint.Get(stage, joint_path)
+        if not joint or not joint.GetJointEnabledAttr().Get():
+            raise ValueError(f'{joint_path}: enabled prismatic joint required')
+        self.drive = UsdPhysics.DriveAPI(joint.GetPrim(), 'linear')
+        if not self.drive:
+            raise ValueError(f'{joint_path}: linear drive missing')
+        self.lower = joint.GetLowerLimitAttr().Get()
+        self.upper = joint.GetUpperLimitAttr().Get()
+        self.frames = []
+        cache = UsdGeom.XformCache()
+        for rel, pos, rotation in (
+            (joint.GetBody0Rel(), joint.GetLocalPos0Attr(), joint.GetLocalRot0Attr()),
+            (joint.GetBody1Rel(), joint.GetLocalPos1Attr(), joint.GetLocalRot1Attr()),
+        ):
+            targets = rel.GetTargets()
+            if len(targets) != 1:
+                raise ValueError(f'{joint_path}: {rel.GetName()} requires one rigid body')
+            prim = stage.GetPrimAtPath(targets[0])
+            if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                raise ValueError(f'{joint_path}: invalid rigid body {targets[0]}')
+            scale = Gf.Transform(cache.GetLocalToWorldTransform(prim)).GetScale()
+            if not Gf.IsClose(scale, Gf.Vec3d(1), 1e-5):
+                raise ValueError(f'{joint_path}: unsupported rigid body scale {scale}')
+            self.frames.append((str(targets[0]), Gf.Vec3d(pos.Get()), Gf.Quatd(rotation.Get())))
+        if self.frames[1][0] != carriage_path:
+            raise ValueError(f'{joint_path}: body1 does not match carriage {carriage_path}')
+        axis = {'X': Gf.Vec3d(1, 0, 0), 'Y': Gf.Vec3d(0, 1, 0), 'Z': Gf.Vec3d(0, 0, 1)}
+        self.axis = self.frames[0][2].Transform(axis[joint.GetAxisAttr().Get()])
+
+    def position(self):
         from omni.physx import get_physx_interface
-        pose = get_physx_interface().get_rigidbody_transformation(path)
-        if pose and pose.get('ret_val'):
-            return float(pose['position'][2])
-    except Exception:
-        pass
-    import omni.usd
-    prim = omni.usd.get_context().get_stage().GetPrimAtPath(path)
-    if not prim:
-        return None
-    return float(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()[2])
+
+        physics = get_physx_interface()
+        anchors = []
+        for path, local_pos, _ in self.frames:
+            pose = physics.get_rigidbody_transformation(path)
+            if not pose or not pose.get('ret_val'):
+                raise RuntimeError(f'{path}: PhysX rigid body pose unavailable')
+            x, y, z, w = pose['rotation']
+            rotation = Gf.Quatd(w, Gf.Vec3d(x, y, z))
+            anchors.append(Gf.Vec3d(*pose['position']) + rotation.Transform(local_pos))
+            if len(anchors) == 1:
+                axis = rotation.Transform(self.axis)
+        return float(Gf.Dot(anchors[1] - anchors[0], axis))
+
+    def set_target(self, target):
+        if not self.drive.GetTargetPositionAttr().Set(float(target)):
+            raise RuntimeError(f'{self.path}: could not set linear drive target {target}')

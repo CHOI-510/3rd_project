@@ -50,20 +50,20 @@ def test_equipment_stop_while_queued_never_starts(fake_ros):
         def __init__(self, cfg):
             pass
 
-        def start(self, op, target):
+        def start(self, op, target, sim_time):
             started.append(op)
             return 'running'
 
-        def step(self):
+        def step(self, sim_time):
             return 'running'
 
-        def stop(self):
+        def stop(self, sim_time):
             pass
     E.MOTIONS['lift'] = Motion
     r = E.EquipmentRunner('lift_1', {'kind': 'lift'})
     fake_ros.send('s-1 raise')
     fake_ros.send('s-1 stop')                            # 시작 전에 정지
-    r.step()
+    r.step(1.0)
     assert started == [] and fake_ros.pub.out[-1] == 's-1 fail stopped'
 
 
@@ -75,18 +75,119 @@ def test_equipment_stop_while_running(fake_ros):
         def __init__(self, cfg):
             pass
 
-        def start(self, op, target):
+        def start(self, op, target, sim_time):
             return 'running'
 
-        def step(self):
+        def step(self, sim_time):
             return 'running'
 
-        def stop(self):
+        def stop(self, sim_time):
             stopped.append(True)
+            return 'fail:stopped'
     E.MOTIONS['lift'] = Motion
     r = E.EquipmentRunner('lift_1', {'kind': 'lift'})
     fake_ros.send('s-2 raise')
-    r.step()
+    r.step(1.0)
     fake_ros.send('s-2 stop')
-    r.step()
+    r.step(1.0)
     assert stopped and fake_ros.pub.out[-1] == 's-2 fail stopped'
+
+
+class FakeLiftJoint:
+    lower = 0.0
+    upper = 0.45
+
+    def __init__(self):
+        self.q = 0.0
+        self.targets = []
+
+    def position(self):
+        if self.q is None:
+            raise RuntimeError('PhysX pose unavailable')
+        return self.q
+
+    def set_target(self, target):
+        self.targets.append(target)
+
+
+@pytest.fixture
+def lift_motion(fake_ros, monkeypatch):
+    import equipment_link as E
+
+    joint = FakeLiftJoint()
+    clock = types.SimpleNamespace(now=0.0)
+    motion = E.LiftMotion({'joint': '/joint', 'carriage': '/carriage'})
+    monkeypatch.setattr(E, 'time', types.SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(motion, '_bind_joint', lambda: joint)
+    return motion, joint, clock
+
+
+def test_lift_requires_live_position_and_settling(lift_motion):
+    motion, joint, _ = lift_motion
+    joint.q = None
+    assert motion.start('raise', '', 0.0) == 'fail:physics_unavailable'
+    assert joint.targets == []
+
+    joint.q = 0.0
+    assert motion.start('raise', '', 0.0) == 'running'
+    joint.q = 0.30
+    assert motion.step(1.0) == 'running'
+    assert joint.targets[-1] == pytest.approx(0.18)
+    joint.q = 0.445
+    assert motion.step(2.6) == 'running'
+    assert joint.targets[-1] == 0.45
+    assert motion.step(2.7) == 'running'
+    assert motion.step(2.8) == 'running'
+    assert motion.step(2.91) == 'done'
+
+
+def test_lift_watchdog_with_no_physics_steps(lift_motion):
+    motion, _, clock = lift_motion
+    assert motion.start('lower', '', 2.0) == 'running'
+    assert motion.step(2.0) == 'running'
+    assert motion.step(None) == 'running'
+    clock.now = motion.TIMEOUT
+    assert motion.step(None) == 'fail:timeout'
+
+
+def test_lift_stop_uses_actual_position_and_accepts_next_command(lift_motion):
+    motion, joint, _ = lift_motion
+    assert motion.start('raise', '', 0.0) == 'running'
+    joint.q = 0.21
+    assert motion.stop(1.0) == 'running'
+    assert joint.targets == [0.0, 0.21]
+    assert motion.step(1.05) == 'running'
+    assert motion.step(1.3) == 'fail:stopped'
+    assert motion.start('lower', '', 1.35) == 'running'
+    assert motion.step(2.6) == 'running'
+    assert joint.targets[-1] == 0.0
+
+
+def test_equipment_duplicate_command_ids_are_ignored(fake_ros):
+    import equipment_link as E
+
+    link = E.EquipmentLink('lift_1')
+    fake_ros.send('dup-1 raise')
+    fake_ros.send('dup-1 raise')
+    assert link.take() == ('dup-1', 'raise', '')
+    assert link.take() is None
+
+
+def test_non_spawning_scene_uses_only_valid_preplaced_robots(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(os.path.join(REPO, 'isaacpjt', 'repair_shop'))
+    from spawn import active_robot_configs
+
+    placed = {'name': 'robot1', 'prim': '/World/r1', 'tcp_prim': '/World/r1/tcp'}
+    clone = {'name': 'robot3', 'clone_from': 'robot1'}
+    preplaced_clone = {'name': 'robot2', 'clone_from': 'robot1', 'prim': '/World/r2',
+                      'tcp_prim': '/World/r2/tcp', 'graph': '/World/r2_graph'}
+    invalid = {'name': 'robot4', 'prim': '/World/r4', 'tcp_prim': '/World/r4/tcp'}
+    valid = {path for r in [placed, preplaced_clone] for key, path in r.items()
+             if key in ('prim', 'tcp_prim', 'graph')}
+    stage = types.SimpleNamespace(GetPrimAtPath=lambda p: types.SimpleNamespace(
+        IsActive=lambda: True) if p in valid else None)
+    assert active_robot_configs({'robots': [placed, clone, preplaced_clone, invalid]}, stage) == [
+        placed, preplaced_clone]
+    messages = capsys.readouterr().out
+    assert 'robot3' in messages and 'warning' in messages
+    assert 'robot4' in messages and "prim='/World/r4'" in messages

@@ -10,7 +10,7 @@
 구성
   EquipmentLink   : ROS 토픽 받기 · 결과 보내기 (arm_link.ArmLink 와 같은 구조)
   EquipmentRunner : 명령 1개씩 실행 · stop 처리 · 매 프레임 step()
-  LiftMotion      : 리프트 프리즘 조인트 drive 목표 높이 → PhysX 캐리지 높이로 완료 판정 (상엽 carlift_test.py 방식)
+  LiftMotion      : 리프트 프리즘 조인트 drive 목표 높이 → PhysX 조인트 위치와 안정화로 완료 판정 (상엽 carlift_test.py 방식)
   spawn_equipment : Play 전에 리프트를 Station 자리에 불러옴 (lift_setup.py)
   (지게차 · 차량) : TODO(상엽) — 같은 모양의 클래스를 만들어 MOTIONS 에 등록
 
@@ -21,6 +21,7 @@ sim_config.yaml 예
     # 이미 장면에 있는 리프트면 spawn 대신 joint · carriage 경로를 직접
     # lift_1: {kind: lift, joint: /World/car_lift/car_lift/LiftPrismaticJoint, carriage: /World/car_lift/car_lift/car_lift_carriage}
 """
+import math
 import time
 
 import rclpy
@@ -82,62 +83,104 @@ class EquipmentLink:
 class LiftMotion:
     """리프트 1대. start(op, target) 후 매 프레임 step() → 'running' | 'done' | 'fail:<이유>'."""
 
-    TOL = 0.01          # 목표 높이 오차 (m)
+    TOL = 0.01
+    SPEED_TOL = 0.01
+    TRAVEL_SPEED = 0.18
+    SETTLE_TIME = 0.2
     TIMEOUT = 30.0
 
     def __init__(self, cfg: dict):
-        self.joint = cfg['joint']
+        self.joint_path = cfg['joint']
         self.carriage = cfg['carriage']
-        self.heights = dict(cfg.get('heights') or {'lowered': 0.0, 'raised': 0.45})   # 0.45 = 상엽 검증 최대
-        self.base_z = None
-        self.goal = None
-        self.deadline = 0.0
+        self.heights = dict(cfg.get('heights') or {'lowered': 0.0, 'raised': 0.45})
+        self.joint = None
+        self.stopping = False
 
-    def _stage(self):
+    def _bind_joint(self):
         import omni.usd
-        return omni.usd.get_context().get_stage()
+        from lift_setup import LiftJoint
 
-    def _z(self):
-        from lift_setup import carriage_height
-        return carriage_height(self.carriage)
+        return LiftJoint(omni.usd.get_context().get_stage(), self.joint_path, self.carriage)
 
-    def _set_target(self, h):
-        from pxr import UsdPhysics
-        prim = self._stage().GetPrimAtPath(self.joint)
-        if not prim:
-            return False
-        UsdPhysics.DriveAPI(prim, 'linear').GetTargetPositionAttr().Set(float(h))
-        return True
+    def _position(self):
+        position = self.joint.position()
+        if not math.isfinite(position):
+            raise RuntimeError(f'{self.joint_path}: invalid PhysX joint position {position}')
+        return position
 
-    def start(self, op, target):
-        if self.base_z is None:
-            self.base_z = self._z()                # 처음 본 높이 = 내려간 상태 기준
-        if self.base_z is None:
-            return 'fail:carriage_prim_not_found'
+    def _set_goal(self, goal, position, sim_time):
+        self.target = min(self.joint.upper, max(self.joint.lower, position))
+        self.joint.set_target(self.target)
+        self.goal = goal
+        self.last_position = position
+        self.last_sim_time = sim_time
+        self.stable_since = None
+        self.deadline = time.monotonic() + self.TIMEOUT
+
+    def _failure(self, reason, detail):
+        print(f'[lift] {self.joint_path} {reason}: {detail}', flush=True)
+        return f'fail:{reason}'
+
+    def start(self, op, target, sim_time):
         key = {'raise': 'raised', 'lower': 'lowered'}.get(op)
         if key is None:
             return f'fail:unknown_op_{op}'
-        self.goal = float(self.heights[key])
-        if not self._set_target(self.goal):
-            return 'fail:joint_prim_not_found'
-        self.deadline = time.monotonic() + self.TIMEOUT
+        if sim_time is None:
+            return 'fail:physics_not_playing'
+        self.stopping = False
+        try:
+            self.joint = self._bind_joint()
+            goal = float(self.heights[key])
+            if not math.isfinite(goal) or not self.joint.lower - 1e-6 <= goal <= self.joint.upper + 1e-6:
+                return self._failure('target_out_of_limits', goal)
+            self._set_goal(goal, self._position(), sim_time)
+        except (ValueError, RuntimeError, TypeError, KeyError) as exc:
+            return self._failure('physics_unavailable', exc)
         return 'running'
 
-    def step(self):
-        z = self._z()
-        if z is None:
-            return 'fail:carriage_prim_not_found'
-        if abs((z - self.base_z) - self.goal) < self.TOL:
-            return 'done'
-        if time.monotonic() > self.deadline:
-            return 'fail:timeout'
-        return 'running'
+    def step(self, sim_time):
+        if time.monotonic() >= self.deadline:
+            return self._failure('timeout', f'last q={self.last_position:.4f} target={self.goal:.4f}')
+        if sim_time is None:
+            return 'running'
+        elapsed = sim_time - self.last_sim_time
+        if elapsed < 0:
+            return self._failure('physics_reset', f'sim time {self.last_sim_time:.3f} -> {sim_time:.3f}')
+        if elapsed == 0:
+            return 'running'
+        try:
+            position = self._position()
+            if self.target != self.goal:
+                remaining = self.goal - self.target
+                travel = self.TRAVEL_SPEED * elapsed
+                self.target = self.goal if abs(remaining) <= travel else self.target + math.copysign(travel, remaining)
+                self.joint.set_target(self.target)
+        except RuntimeError as exc:
+            return self._failure('physics_unavailable', exc)
+        velocity = (position - self.last_position) / elapsed
+        self.last_position = position
+        self.last_sim_time = sim_time
+        if self.target != self.goal or abs(position - self.goal) >= self.TOL or abs(velocity) >= self.SPEED_TOL:
+            self.stable_since = None
+            return 'running'
+        if self.stable_since is None:
+            self.stable_since = sim_time
+        if sim_time - self.stable_since < self.SETTLE_TIME:
+            return 'running'
+        print(f'[lift] {self.joint_path} settled q={position:.4f} target={self.goal:.4f} qd={velocity:.4f}',
+              flush=True)
+        return 'fail:stopped' if self.stopping else 'done'
 
-    def stop(self):
-        z = self._z()
-        if z is not None and self.base_z is not None:
-            self._set_target(z - self.base_z)       # 지금 높이에서 멈춤
-        self.goal = None
+    def stop(self, sim_time):
+        if sim_time is None:
+            return 'running'
+        try:
+            position = self._position()
+            self._set_goal(min(self.joint.upper, max(self.joint.lower, position)), position, sim_time)
+        except RuntimeError as exc:
+            return self._failure('stop_failed', exc)
+        self.stopping = True
+        return 'running'
 
 
 MOTIONS = {'lift': LiftMotion}      # TODO(상엽 · 2차): 'forklift': ForkliftMotion, 'vehicle': VehicleMotion
@@ -173,8 +216,9 @@ class EquipmentRunner:
         cls = MOTIONS.get(cfg.get('kind'))
         self.motion = cls(cfg) if cls else None
         self.cur = None
+        self.stop_started = False
 
-    def step(self):
+    def step(self, sim_time=None):
         self.link.spin()
         if self.cur is None:
             cmd = self.link.take()
@@ -187,19 +231,19 @@ class EquipmentRunner:
             if self.motion is None:
                 self.link.reply(cid, False, 'not_implemented')
                 return
-            r = self.motion.start(op, target)
+            r = self.motion.start(op, target, sim_time)
             if r.startswith('fail'):
                 self.link.reply(cid, False, r.split(':', 1)[-1])
                 return
             self.cur = cid
+            self.stop_started = False
             self.link.phase(cid, f'{op} {target}'.strip())
             return
-        if self.link.stop_requested(self.cur):
-            self.motion.stop()
-            self.link.reply(self.cur, False, 'stopped')
-            self.cur = None
-            return
-        r = self.motion.step()
+        if self.link.stop_requested(self.cur) and not self.stop_started and sim_time is not None:
+            r = self.motion.stop(sim_time)
+            self.stop_started = True
+        else:
+            r = self.motion.step(sim_time)
         if r == 'running':
             nxt = self.link.take()
             if nxt:

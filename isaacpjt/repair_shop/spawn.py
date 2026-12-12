@@ -16,6 +16,47 @@ def load_config():
         return yaml.safe_load(f)
 
 
+def select_robots(cfg, selection):
+    """Select the named robots and check that each clone source is available."""
+    if selection is None:
+        return
+    selected = {name.strip() for name in selection.split(',') if name.strip()}
+    available = {r['name'] for r in cfg.get('robots', [])}
+    if not selected or selected - available:
+        raise ValueError(f'--robots: YAML에 없는 로봇 또는 빈 목록: {selection}')
+    robots = [r for r in cfg['robots'] if r['name'] in selected]
+    if cfg.get('spawn_from_config', False):
+        for r in robots:
+            source = r.get('clone_from')
+            if source and source not in selected:
+                raise ValueError(f'{r["name"]}: --robots에 원본 {source}도 포함해야 합니다')
+    cfg['robots'] = robots
+
+
+def active_robot_configs(cfg, stage):
+    """Resolve the active list before creating arm links or building graphs."""
+    active = []
+    for robot in cfg.get('robots', []):
+        name = robot['name']
+        if not cfg.get('spawn_from_config', False) and robot.get('clone_from') and not robot.get('prim'):
+            print(f'[spawn] warning: {name} 건너뜀 · 복제 비활성화', flush=True)
+            continue
+        keys = ('prim', 'tcp_prim')
+        if robot.get('graph') and not cfg.get('build_graphs', False):
+            keys += ('graph',)
+        invalid = []
+        for key in keys:
+            path = robot.get(key)
+            prim = stage.GetPrimAtPath(path) if isinstance(path, str) and path.startswith('/') else None
+            if not prim or not prim.IsActive():
+                invalid.append(f'{key}={path!r}')
+        if invalid:
+            print(f'[spawn] error: {name} 비활성화 · 유효한 prim이 필요합니다 ({", ".join(invalid)})', flush=True)
+            continue
+        active.append(robot)
+    return active
+
+
 def spawn_world(cfg):
     from pxr import Usd
     from isaacsim.core.api import World
@@ -34,11 +75,22 @@ def spawn_world(cfg):
         # The EKF owns odom -> base_link. Disable that one publisher in older
         # copies of the shared scene as well, while keeping odom and laser TF.
         stage = get_current_stage()
+        if cfg.get('physics_lidar'):
+            from pxr import Sdf
+            with Usd.EditContext(stage, stage.GetSessionLayer()):
+                for robot in cfg.get('robots', []):
+                    graph = robot.get('graph')
+                    if graph:
+                        for node in ('Scan', 'LidarRender'):
+                            prim = stage.GetPrimAtPath(f'{graph}/{node}')
+                            if prim and prim.IsActive():
+                                prim.CreateAttribute('inputs:enabled', Sdf.ValueTypeNames.Bool, custom=False).Set(False)
         odom_tf = stage.GetPrimAtPath('/World/Robot1ROS2/OdomTF')
         if odom_tf and odom_tf.IsActive():
             with Usd.EditContext(stage, stage.GetSessionLayer()):
                 odom_tf.SetActive(False)
         print(f'[spawn] 장면 열기: {path}')
+    cfg['robots'] = active_robot_configs(cfg, get_current_stage())
     world = World(
         physics_dt=1.0 / 240.0, rendering_dt=1.0 / 60.0, stage_units_in_meters=1.0,
     )

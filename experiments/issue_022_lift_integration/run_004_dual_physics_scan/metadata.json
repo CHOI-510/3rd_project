@@ -1,0 +1,30 @@
+{
+  "run_id": "run_004_dual_physics_scan",
+  "raw_run_id": "run_P2_P4_dual_kQabVQ",
+  "experiment": "issue_022_lift_integration",
+  "host": "IsaacSim01",
+  "branch": "feat-22-lift-integration",
+  "commit": "8edfad25a0f4c646a7a0836898a5b133303cce2c",
+  "dirty": true,
+  "raw_data_location": "/home/rokey/3rd_project_ws/experiment-data/issue_022_lift_integration/run_P2_P4_dual_kQabVQ",
+  "storage": "GPU B local",
+  "status": "STOPPED_BY_USER",
+  "ros_domain_id": 138,
+  "rmw": "rmw_fastrtps_cpp",
+  "isaac": "5.1",
+  "robots": [
+    "robot1",
+    "robot2"
+  ],
+  "equipment": [
+    "lift_1",
+    "lift_2"
+  ],
+  "isaac_args": [
+    "--headless",
+    "--robots",
+    "robot1,robot2",
+    "--physics-lidar"
+  ],
+  "backend": "PhysX raycast, Nav2 launch, reservations, fake vision"
+}

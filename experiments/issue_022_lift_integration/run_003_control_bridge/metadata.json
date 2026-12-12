@@ -1,0 +1,17 @@
+{
+  "run_id": "run_003_control_bridge",
+  "raw_run_id": "run_P4_single_2m1uZu",
+  "experiment": "issue_022_lift_integration",
+  "issue": 22,
+  "commit": "562c5f8",
+  "branch": "feat-22-lift-integration",
+  "host": "IsaacSim01",
+  "status": "PASS",
+  "ros_domain_id": 138,
+  "rmw": "rmw_fastrtps_cpp",
+  "robots": ["robot1"],
+  "equipment": ["lift_1", "lift_2"],
+  "config": {"vision": "Fake", "control_move_backend": "reservations", "gui": false, "web": true},
+  "raw_data_location": "/home/rokey/3rd_project_ws/experiment-data/issue_022_lift_integration/run_P4_single_2m1uZu",
+  "raw_data_access": "GPU B 로컬 파일. GitHub 공유는 이 폴더의 요약 파일에 한정."
+}
