@@ -1,0 +1,108 @@
+{
+  "last_samples": {
+    "robot1": {
+      "wall_s": "271.9963783000003",
+      "sim_s": "206.758344116",
+      "series": "robot1",
+      "scan_count": "2067",
+      "odom_count": "12383",
+      "tf_count": "13956",
+      "tf_static_count": "3",
+      "clock_count": "12384",
+      "x_m": "0.358579159231179",
+      "y_m": "-0.004591893977359258"
+    },
+    "robot2": {
+      "wall_s": "271.9963939600002",
+      "sim_s": "206.758344116",
+      "series": "robot2",
+      "scan_count": "2067",
+      "odom_count": "12382",
+      "tf_count": "16006",
+      "tf_static_count": "3",
+      "clock_count": "12384",
+      "x_m": "-0.26332350562235296",
+      "y_m": "1.5570821611085202"
+    }
+  },
+  "arms": {
+    "robot1": "dual-robot1-pick ok",
+    "robot2": "dual-robot2-pick ok"
+  },
+  "db": [
+    {
+      "id": "1",
+      "equipment_id": "lift_1",
+      "operation": "raise",
+      "target": "",
+      "result": "SUCCESS",
+      "message": "",
+      "started_at": "1797057117.4422204",
+      "ended_at": "1797057122.5252135",
+      "elapsed_s": 5.083
+    },
+    {
+      "id": "2",
+      "equipment_id": "lift_1",
+      "operation": "lower",
+      "target": "",
+      "result": "SUCCESS",
+      "message": "",
+      "started_at": "1797057122.891412",
+      "ended_at": "1797057128.171531",
+      "elapsed_s": 5.28
+    },
+    {
+      "id": "3",
+      "equipment_id": "lift_2",
+      "operation": "raise",
+      "target": "",
+      "result": "SUCCESS",
+      "message": "",
+      "started_at": "1797057128.3915968",
+      "ended_at": "1797057133.954317",
+      "elapsed_s": 5.563
+    },
+    {
+      "id": "4",
+      "equipment_id": "lift_2",
+      "operation": "lower",
+      "target": "",
+      "result": "SUCCESS",
+      "message": "",
+      "started_at": "1797057134.3945127",
+      "ended_at": "1797057139.4948797",
+      "elapsed_s": 5.1
+    },
+    {
+      "id": "5",
+      "equipment_id": "lift_1",
+      "operation": "raise",
+      "target": "",
+      "result": "STOPPED",
+      "message": "stopped",
+      "started_at": "1797057139.8921866",
+      "ended_at": "1797057141.2779064",
+      "elapsed_s": 1.386
+    },
+    {
+      "id": "6",
+      "equipment_id": "lift_1",
+      "operation": "lower",
+      "target": "",
+      "result": "SUCCESS",
+      "message": "",
+      "started_at": "1797057141.393739",
+      "ended_at": "1797057142.5179696",
+      "elapsed_s": 1.124
+    }
+  ],
+  "peak_vram_mib": 3009,
+  "five_min_status": "NOT TESTED",
+  "nav2_dual_moveto": "NOT TESTED",
+  "notes": [
+    "사용자 요청으로 중지",
+    "RTX 대신 PhysX 라이다를 연결",
+    "ROS 메시지 GID 미제공, 총 수신 클록과 odom 수를 비교"
+  ]
+}

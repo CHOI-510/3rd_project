@@ -48,3 +48,31 @@ ros2 run repair_database db_report --db /tmp/lift_test.db
 각 launch는 별도 터미널에서 실행한다. 장비 YAML에서 lift_1은 Sonata 탑재, lift_2는 Car2 placeholder 비활성화가 기준이다.
 
 [기준 실행](run_001_baseline/report.md) · [수정 후 직접 제어](run_002_after_fix/report.md) · [관제·DB 검증](run_003_control_bridge/report.md) · [pytest](pytest.log)
+
+### 로컬 물리 LiDAR 검증 구성
+
+기본 RTX 렌더 경로에서 복제 충돌이 남아 있어, 별도 실행 옵션에서 USD
+Scene Delegate와 기존 RTX 스캔 그래프 대신 실제 PhysX 충돌 장면의
+평면 스캔을 사용했다. 기존 ROS 토픽 및 `laser` 프레임을 이용한다.
+360개 빔, 0.15–20 m, 시뮬레이션 시간 기준 10 Hz이며 시각 재질 대신
+충돌 지오메트리를 감지한다.
+
+```bash
+ROS_DOMAIN_ID=138 isaacpjt/repair_shop/run_isaac.sh \
+  --headless --robots robot1,robot2 --physics-lidar
+```
+
+`spawn_from_config: true`인 테스트 worktree를 사용한다. robot1의 scan과
+robot2의 scan이 발행된 뒤 PC A와 B의 `robots:=robot1,robot2`를 실행한다.
+기본 RTX 모드는 같은 문제를 재현했으므로 이 명령에 물리 LiDAR 옵션을
+포함한다.
+
+두 로봇 통합 검증은 사용자 요청에 따라 **272.0초**에서 종료했다.
+이 구간에 로봇별 scan은 각각 **2,067건** 수신했다. ROS 명령은 두 로봇의
+독립 주행과 팔 pick으로 검증했고, 관제 경유 실제 리프트 승강과 정지,
+복구 결과는 DB에서 SUCCESS 5건 및 STOPPED 1건을 확인했다.
+
+robot2 Nav2 lifecycle 활성화와 동시 MoveTo는 남아 있다. Fake smoke는
+운반 단계에서 실패했다. GUI/Web 직접 조작은 수행하지 않았다.
+
+[두 로봇 Run 보고서](run_004_dual_physics_scan/report.md) · [센서 그래프](run_004_dual_physics_scan/figures/measurements.png)
