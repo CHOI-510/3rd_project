@@ -16,6 +16,7 @@ from repair_common import names
 from repair_common.config_loader import location_xyyaw
 from repair_interfaces.msg import RobotState
 
+from . import tf_pose
 from .reservations import go as reservation_go
 
 TERMINAL = ('completed', 'failed', 'canceled', 'killed')
@@ -31,7 +32,7 @@ POLL = 0.1
 class RmfIo:
     """ROS 통신만. 테스트에서는 같은 메서드를 가진 가짜로 바꾼다."""
 
-    def __init__(self, node):
+    def __init__(self, node, pose_source='amcl'):
         from action_msgs.msg import GoalStatusArray
         from action_msgs.srv import CancelGoal
         from geometry_msgs.msg import PoseWithCovarianceStamped
@@ -43,6 +44,7 @@ class RmfIo:
         latched = QoSProfile(depth=50, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._responses, self._tasks, self._active, self._poses = {}, {}, {}, {}
         self._cancel = {}
+        self._tf = {}
         self._pub = node.create_publisher(ApiRequest, '/task_api_requests', latched)
         node.create_subscription(ApiResponse, '/task_api_responses', self._on_response, latched,
                                  callback_group=node.cb)
@@ -52,8 +54,11 @@ class RmfIo:
             move = names.ns(rid, names.MOVE_TO)
             node.create_subscription(GoalStatusArray, move + '/_action/status',
                                      lambda m, r=rid: self._on_status(r, m), latched, callback_group=node.cb)
-            node.create_subscription(PoseWithCovarianceStamped, names.ns(rid, 'amcl_pose'),
-                                     lambda m, r=rid: self._on_pose(r, m), 10, callback_group=node.cb)
+            if pose_source == 'tf':                 # 실 AMCL 은 정지 중 pose 를 안 낸다 → TF + freshness
+                self._tf[rid] = tf_pose.attach(node, rid, node.cb)
+            else:                                   # Fake: TF 없이 amcl_pose 를 주기 발행
+                node.create_subscription(PoseWithCovarianceStamped, names.ns(rid, 'amcl_pose'),
+                                         lambda m, r=rid: self._on_pose(r, m), 10, callback_group=node.cb)
             self._cancel[rid] = node.create_client(CancelGoal, move + '/_action/cancel_goal',
                                                    callback_group=node.cb)
 
@@ -93,6 +98,9 @@ class RmfIo:
 
     def pose(self, rid):
         """최신 pose (x, y) · 오래됐거나 없으면 None."""
+        if rid in self._tf:
+            p = self._tf[rid].get()
+            return p[:2] if p else None
         p = self._poses.get(rid)
         return p[:2] if p and time.monotonic() - p[2] <= POSE_FRESH_SEC else None
 
@@ -109,6 +117,7 @@ class RmfBackend:
         self.node = node
         self._unconfirmed = {}             # robot_id → task_id (정지가 확인 안 된 이전 이동)
         self.fleet, self.waypoints, self.timeout = 'repair', {}, 300.0
+        source = 'amcl'
         try:
             declare = getattr(node, 'declare_parameter', None)
             if declare:
@@ -116,7 +125,10 @@ class RmfBackend:
                 pairs = str(declare('rmf_waypoints', '').value)          # 'charge_B:test_goal,...'
                 self.waypoints = dict(p.strip().split(':') for p in pairs.split(',') if p.strip())
                 self.timeout = float(declare('rmf_timeout_sec', self.timeout).value)
-            self.io = io or RmfIo(node)
+                source = declare('rmf_pose_source', source).value
+            if source not in ('amcl', 'tf'):
+                raise ValueError(f'rmf_pose_source 는 amcl 또는 tf: {source}')
+            self.io = io or RmfIo(node, source)
         except Exception as error:         # RMF 메시지 없음 등 → 이동은 전부 거절 (fail-closed)
             self.io = None
             node.events.error(f'move_backend:=rmf 사용 불가: {error}')
