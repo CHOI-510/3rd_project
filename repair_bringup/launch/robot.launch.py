@@ -12,8 +12,10 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
-    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction,
+    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, LogInfo, OpaqueFunction,
+    RegisterEventHandler,
 )
+from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
@@ -31,13 +33,18 @@ def _params_for(ns: str, src: Path) -> str:
         x, y, yaw = location_xyyaw(load_locations(), home)
         amcl = params.setdefault('amcl', {}).setdefault('ros__parameters', {})
         amcl['initial_pose'] = {'x': x, 'y': y, 'z': 0.0, 'yaw': yaw}
-    out = Path(tempfile.gettempdir()) / f'repair_nav2_{ns}.yaml'
-    out.write_text(yaml.safe_dump(params, allow_unicode=True, sort_keys=False), encoding='utf-8')
-    return str(out)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', prefix=f'repair_nav2_{ns}_',
+                                     suffix='.yaml', delete=False) as output:
+        yaml.safe_dump(params, output, allow_unicode=True, sort_keys=False)
+    return output.name
 
 
 def _setup(context):
     ns = LaunchConfiguration('ns').perform(context)
+    if ns not in load_robots()['robots']:
+        raise RuntimeError(f'robots.yaml 에 없는 로봇: {ns}')
+    sim_time = LaunchConfiguration('use_sim_time')
+    sim_time_parameter = ParameterValue(sim_time, value_type=bool)
     fake = LaunchConfiguration('use_fake').perform(context).lower() == 'true'
 
     def flag(name):   # 비워두면 use_fake 를 따른다
@@ -54,6 +61,8 @@ def _setup(context):
         sensor_odom = LaunchConfiguration('sensor_odom').perform(context).lower() == 'true'
         ekf_config = navigation / 'params/ekf_sensor.yaml' if sensor_odom else navigation / 'params/ekf.yaml'
         if sensor_odom:
+            actions.append(LogInfo(msg=f'[{ns}] sensor_odom requires matching Isaac --sensor-odom '
+                                       'or external sensor publishers. Ground Truth odom is ignored.'))
             wheel_config_path = Path(LaunchConfiguration('wheel_kinematics_file').perform(context))
             wheel_document = yaml.safe_load(wheel_config_path.read_text(encoding='utf-8')) or {}
             wheel_params = (wheel_document.get('/**') or {}).get('ros__parameters') or {}
@@ -66,9 +75,16 @@ def _setup(context):
                     f'wheel_rate_matrix in {wheel_config_path}')
             nodes.append(Node(
                 package='repair_navigation', executable='wheel_odometry', output='screen',
-                parameters=[str(wheel_config_path), {'use_sim_time': True}],
+                parameters=[str(wheel_config_path), {'use_sim_time': sim_time_parameter}],
             ))
         # Nav2 owns its namespace and remaps /tf and /tf_static to relative names.
+        params_file = _params_for(ns, navigation / 'params/nav2_params.yaml')
+
+        def remove_params(_context):
+            Path(params_file).unlink(missing_ok=True)
+
+        actions.append(RegisterEventHandler(OnShutdown(
+            on_shutdown=[OpaqueFunction(function=remove_params)])))
         actions.append(GroupAction([
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(nav2 / 'launch/bringup_launch.py')),
@@ -76,8 +92,8 @@ def _setup(context):
                     'namespace': ns,
                     'use_namespace': 'True',
                     'map': str(navigation / 'maps/shop.yaml'),
-                    'params_file': _params_for(ns, navigation / 'params/nav2_params.yaml'),
-                    'use_sim_time': 'true',
+                    'params_file': params_file,
+                    'use_sim_time': sim_time,
                     'autostart': 'true',
                     'use_composition': 'True',
                 }.items(),
@@ -87,13 +103,13 @@ def _setup(context):
         nodes.extend([
             Node(
                 package='robot_localization', executable='ekf_node', name='ekf',
-                parameters=[str(ekf_config)],
+                parameters=[str(ekf_config), {'use_sim_time': sim_time_parameter}],
                 remappings=tf_remappings, output='screen',
             ),
             Node(
                 package='repair_navigation', executable='move_to_server', output='screen',
                 parameters=[{
-                    'use_sim_time': True,
+                    'use_sim_time': sim_time_parameter,
                     'scan_refine': ParameterValue(LaunchConfiguration('scan_refine'), value_type=bool),
                     'encounter_yield': ParameterValue(LaunchConfiguration('encounter_yield'), value_type=bool),
                 }],
@@ -109,6 +125,7 @@ def _setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('ns', default_value='robot1'),
         DeclareLaunchArgument('use_fake', default_value='false'),
         DeclareLaunchArgument('fake_nav', default_value=''),

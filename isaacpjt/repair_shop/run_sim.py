@@ -12,11 +12,13 @@
 """
 import argparse
 
-from isaacsim import SimulationApp
+from spawn import load_config, select_robots
 
 parser = argparse.ArgumentParser(description='Run the Isaac repair shop scene')
 parser.add_argument('--headless', action='store_true', help='Run without opening the Isaac GUI')
 parser.add_argument('--robots', help='Comma-separated robot names from sim_config.yaml')
+parser.add_argument('--sensor-odom', action='store_true',
+                    help='Use Isaac wheel and IMU inputs with ROS sensor_odom:=true')
 parser.add_argument('--physics-lidar', action='store_true',
                     help='Use PhysX planar scans with the USD scene delegate')
 parser.add_argument('--physics-lidar-noise-sigma', type=float, default=0.0,
@@ -28,6 +30,19 @@ if args.physics_lidar_noise_sigma and not args.physics_lidar:
     parser.error('--physics-lidar-noise-sigma requires --physics-lidar')
 if args.physics_lidar:
     kit_args.append('--/app/useFabricSceneDelegate=false')
+if args.sensor_odom:
+    parser.error('--sensor-odom is unavailable until the Isaac sensor input module is integrated. '
+                 'For Ground Truth use ROS sensor_odom:=false.')
+
+cfg = load_config()
+try:
+    select_robots(cfg, args.robots)
+except ValueError as exc:
+    parser.error(str(exc))
+cfg['require_selected_robots'] = args.robots is not None
+
+from isaacsim import SimulationApp  # noqa: E402
+
 simulation_app = SimulationApp({
     'headless': args.headless,
     'enable_motion_bvh': True,
@@ -46,7 +61,7 @@ import time  # noqa: E402
 from arm_link import ArmLink, ArmTask, q_mul, q_rot, set_world_pose, world_pose  # noqa: E402
 from arm_motion import ArmMotion  # noqa: E402
 from graphs import build_robot_graph  # noqa: E402
-from spawn import load_config, select_robots, spawn_world  # noqa: E402
+from spawn import spawn_world  # noqa: E402
 
 
 class RobotArm:
@@ -132,11 +147,6 @@ class RobotArm:
 
 
 def main():
-    cfg = load_config()
-    try:
-        select_robots(cfg, args.robots)
-    except ValueError as exc:
-        parser.error(str(exc))
     cfg['physics_lidar'] = args.physics_lidar
     world = spawn_world(cfg)                 # 환경 · 로봇 · 품목 (spawn_from_config: false 면 env_usd 만)
     equip_cfg = {}
@@ -178,8 +188,10 @@ def main():
 
     for a in arms + equipment:
         a.link.close()
-    simulation_app.close()
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        simulation_app.close()
