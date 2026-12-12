@@ -25,3 +25,11 @@ E2E에는 로컬 `repair-rmf:jazzy` 이미지와 호스트의 순수 Python `web
 D12는 별도 계약으로 제안한다. `WorkRequest` 및 `Summon` 요청에 호출자가 재시도 때 보존하는 `request_id`를 추가하고, 관제는 호출자 범위·ID·요청 내용의 해시·첫 응답을 영속화한다. 같은 ID와 내용이면 첫 응답을 반환하고 내용이 다르면 거절한다. 이번 D10의 내부 토큰은 booking 실행 소유권 확인에만 쓰인다.
 
 측정 자료, 실행 ID 및 미검증 항목은 [REPORT.md](REPORT.md)를 참조한다.
+
+## FSM/RMF 공존 후속 검증
+
+후속 브랜치는 `agent/l23-d10-fsm-compat`이며 기준은 `2c6c5fe8e7dc26b528832b9836157f698d6461da`다. [후속 보고서](D10_FSM_COMPAT_REPORT.md)에 재현 명령, 실행 ID, 원본 위치 및 판정이 있다.
+
+다른 로봇 ID로 장비 실행 및 SQLite 기록이 가능한 경계 결함을 재현했다. D10의 실행 중 Offline 전이와 관제 백엔드의 무중단 전환에는 현재 검증할 수 있는 본체 경로가 없다. 런타임 변경 요청이 성공하더라도 기존 RMF 객체는 유지되며, 재시작 시 미완료 작업은 기존 정책으로 취소된다. 이 브랜치는 테스트 및 관측 자료를 제공한다.
+
+최종 라이브 검증은 `run_20261212T163930089570Z_jeong_d10_fsm_compat_104f6490`이다. [실패 재현 JSON](experiments/issue_026_rmf_backend/run_20261212T163930089570Z_jeong_d10_fsm_compat_104f6490/failure_reproduction.json)에서 실제 배정과 전달 로봇, SQLite 결과, 파라미터 및 재시작 관측을 확인할 수 있다.
