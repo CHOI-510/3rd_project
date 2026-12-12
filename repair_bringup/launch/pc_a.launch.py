@@ -21,7 +21,8 @@ from repair_common.config_loader import load_robots
 
 def generate_launch_description():
     robot_launch = os.path.join(get_package_share_directory('repair_bringup'), 'launch', 'robot.launch.py')
-    args = ('use_fake', 'fake_nav', 'fake_manip', 'encounter_yield')
+    args = ('use_fake', 'fake_nav', 'fake_manip', 'encounter_yield',
+            'sensor_odom', 'wheel_kinematics_file')
 
     def robots(context):
         all_ids = list(load_robots()['robots'])
@@ -62,6 +63,11 @@ def generate_launch_description():
         DeclareLaunchArgument('fake_manip', default_value=''),
         DeclareLaunchArgument('encounter_yield', default_value='false'),
         DeclareLaunchArgument('encounter_safety_verified', default_value='false'),
+        DeclareLaunchArgument('sensor_odom', default_value='false'),
+        DeclareLaunchArgument(
+            'wheel_kinematics_file',
+            default_value=str(Path(get_package_share_directory('repair_navigation'))
+                              / 'params/wheel_kinematics.yaml')),
         DeclareLaunchArgument('robots', default_value='', description='쉼표로 구분 · 비우면 robots.yaml 전체'),
         OpaqueFunction(function=robots),
     ])

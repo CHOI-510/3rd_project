@@ -3,6 +3,7 @@
   ros2 launch repair_bringup robot.launch.py ns:=robot1 use_fake:=true
   부분 fake (통합 날 단계별 확인): fake_nav:=true 또는 fake_manip:=true
 """
+import os
 import tempfile
 from pathlib import Path
 
@@ -50,6 +51,23 @@ def _setup(context):
     else:
         nav2 = Path(get_package_share_directory('nav2_bringup'))
         navigation = Path(get_package_share_directory('repair_navigation'))
+        sensor_odom = LaunchConfiguration('sensor_odom').perform(context).lower() == 'true'
+        ekf_config = navigation / 'params/ekf_sensor.yaml' if sensor_odom else navigation / 'params/ekf.yaml'
+        if sensor_odom:
+            wheel_config_path = Path(LaunchConfiguration('wheel_kinematics_file').perform(context))
+            wheel_document = yaml.safe_load(wheel_config_path.read_text(encoding='utf-8')) or {}
+            wheel_params = (wheel_document.get('/**') or {}).get('ros__parameters') or {}
+            wheel_names = wheel_params.get('wheel_names') or []
+            matrix = wheel_params.get('wheel_rate_matrix') or []
+            if (len(wheel_names) != 4 or len(set(wheel_names)) != 4
+                    or any(not name for name in wheel_names) or len(matrix) != 12):
+                raise RuntimeError(
+                    f'sensor_odom requires four verified wheel_names and a row-major 12-value '
+                    f'wheel_rate_matrix in {wheel_config_path}')
+            nodes.append(Node(
+                package='repair_navigation', executable='wheel_odometry', output='screen',
+                parameters=[str(wheel_config_path), {'use_sim_time': True}],
+            ))
         # Nav2 owns its namespace and remaps /tf and /tf_static to relative names.
         actions.append(GroupAction([
             IncludeLaunchDescription(
@@ -69,7 +87,7 @@ def _setup(context):
         nodes.extend([
             Node(
                 package='robot_localization', executable='ekf_node', name='ekf',
-                parameters=[str(navigation / 'params/ekf.yaml')],
+                parameters=[str(ekf_config)],
                 remappings=tf_remappings, output='screen',
             ),
             Node(
@@ -97,5 +115,10 @@ def generate_launch_description():
         DeclareLaunchArgument('fake_manip', default_value=''),
         DeclareLaunchArgument('scan_refine', default_value='false'),
         DeclareLaunchArgument('encounter_yield', default_value='false'),
+        DeclareLaunchArgument('sensor_odom', default_value='false'),
+        DeclareLaunchArgument(
+            'wheel_kinematics_file',
+            default_value=os.path.join(get_package_share_directory('repair_navigation'),
+                                       'params/wheel_kinematics.yaml')),
         OpaqueFunction(function=_setup),
     ])

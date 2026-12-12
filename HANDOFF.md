@@ -61,8 +61,13 @@ ROS_DOMAIN_ID=138 ros2 launch repair_bringup pc_a.launch.py robots:=robot1,robot
 - `feat-sensor-odom`은 P0 증거 커밋 `dd374b1`에서 분기했다.
 - P1-6 PhysX LiDAR 거리 노이즈 옵션을 추가했다. `--physics-lidar-noise-sigma` 단위는 m, 기본값은 0이며 `--physics-lidar`와 함께 쓸 때만 허용한다. 유효 range에만 Gaussian noise를 더하고 범위 초과는 `+inf`, 기존 invalid 값은 보존한다.
 - `run_20261212T142559424139Z_jeong-xps_sensor_odom_1e3f5e37`: 합성 데이터 CPU 테스트 6 passed. 시뮬레이션 수치가 아니다. 노이즈 적합/튜닝 및 PhysX 발행은 GPU_VALIDATION_PENDING.
-- 나머지 P1은 미구현이다. 저장된 `graphs.py`는 TODO이고 `build_graphs` 기본값은 false다. USD가 crate 형식이라 이 CPU 환경에서 관절 이름·순서, 바퀴 반경/위치/축 및 DotProduct 계수를 확인하지 못했다. 미확인 상수로 wheel odometry를 만들지 않았다.
-- Isaac IMU/JointState graph, 센서 launch switch, wheel odom/EKF, 비교 도구와 P2 4대 확장/시험 스크립트는 미완료다.
+- 범용 mecanum 정기구학, pseudoinverse, `wheel_states` 입력 wheel odometry 노드, joint 이름 매핑·timestamp/dt/누락 관절 처리, planar 적분 및 `wheel/odom` 출력(TF 미발행)을 구현했다. 합성 계수 단위 시험은 직진·횡이동·회전·대각선·역기구학 복원을 포함한다. **실제 로봇 joint 이름과 행렬은 확인되지 않아 기본 설정은 비어 있으며 미확정**이다. 센서 모드에서 이를 제공하지 않으면 launch가 명확히 실패한다.
+- `sensor_odom:=false`가 기본값이다. true일 때만 wheel odometry와 별도 `ekf_sensor.yaml`을 사용하며 EKF가 `odom→base_link`를 단독 발행하고 GT odom은 융합 입력에서 제외한다. covariance와 센서 특성은 초기값이며 튜닝되지 않았다.
+- CSV/ROS 입력용 `odom_compare.py`는 공통 GT 시간축 보간, 초기 정렬, 위치/yaw 오차 및 누적 drift를 계산한다. 합성 자료 기반 CSV/JSON/PNG 출력을 시험했다.
+- CPU 검증: 최종 `run_20261212T150824855217Z_jeong-xps_sensor_odom_679d26f3`에서 P0 106개와 wheel/comparator 20개 테스트 통과, `py_compile` 통과. 결과 아티팩트에 중복 파일명 snapshot 오류가 있어 소스 snapshot을 보완 기록했다. `run_20261212T151056304670Z_jeong-xps_sensor_odom_5e6dba51`에서 표준 CPU colcon build 및 `wheel_odometry`, `odom_compare` 설치 확인. `run_20261212T150131598695Z_jeong-xps_sensor_odom_ec6439ae`에서 미설정 실제 계수의 명시적 launch 거부 확인.
+- `experiments/COLCON_IGNORE`는 실험 snapshot 안의 복사된 setup.py를 colcon package로 중복 탐색하는 문제를 막는다. 이전 실패 run도 보존했다.
+- 미완료: Isaac IMU 그래프/토픽 발행, 실제 wheel joint 상태를 시뮬레이터에서 `JointState`로 발행하는 그래프, 로봇별 graph prim 연결 확인, P2 4대 구성 검토. 현재 wheel odometry 노드는 실제 `JointState` 메시지를 소비하지만 시뮬레이터 발행 경로는 아직 구현되지 않았다.
+- GPU_VALIDATION_PENDING: 실제 USD 계수/순서 확인, IMU 및 joint state 런타임 발행, EKF/TF/Nav2 동작, 실제 센서 시간·QoS, 4대 시뮬레이션. 이 브랜치의 마지막 작업 커밋 전 기준은 `fc3e8b1`; 후속 센서 구현은 현재 로컬 변경분이다.
 
 ## 우현님께 전달
 
