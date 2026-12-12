@@ -1,0 +1,10 @@
+timestamp,run_id,lift_id,event,command_id,command,result,measurement,value,unit,source
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_1,bridge_ready,,,"/lift_1/equip_cmd ↔ /lift_1/equip_result",,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_1,command_result,manual-l1-up,raise,phase raise,,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_1,command_result,manual-l1-down,lower,fail busy,,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_1,command_result,manual-l1-up,raise,fail timeout,,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_2,bridge_ready,,,"/lift_2/equip_cmd ↔ /lift_2/equip_result",,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_2,command_result,manual-l2-up,raise,phase raise,,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_2,command_result,manual-l2-down,lower,fail busy,,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,lift_2,command_result,manual-l2-up,raise,fail timeout,,N/A,,user-shared terminal output
+2026-12-12,run_005_user_retest_20261212_isaacsim01,unknown,play_observation,,play,"vehicle reportedly jumps toward ceiling",vehicle_motion,N/A,,user observation; no image or telemetry

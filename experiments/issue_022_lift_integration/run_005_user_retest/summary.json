@@ -1,0 +1,14 @@
+{
+  "run_id": "run_005_user_retest_20261212_isaacsim01",
+  "status": "FAIL_PHYSICAL_MOTION; PASS_BRIDGE_MESSAGE_ROUNDTRIP",
+  "observations": {
+    "bridge_ready": ["lift_1", "lift_2"],
+    "phase_raise_received": ["lift_1", "lift_2"],
+    "raise_terminal_result": "fail timeout for both lifts",
+    "lower_while_raise_active": "fail busy for both lifts",
+    "vehicle_behavior_on_play": "user reports car jumps into ceiling; no screenshot or pose measurements",
+    "lift_2_obstruction_suspicion": "user reports a box-like placeholder near lift; unverified"
+  },
+  "interpretation": "ROS bridge and result path are demonstrated through phase/failure responses. Successful physical lift movement and reliable completion are not demonstrated.",
+  "unmeasured": ["joint position", "joint velocity", "carriage world z", "simulation time", "wall time per motion", "GPU/CPU/RAM", "screenshots"]
+}

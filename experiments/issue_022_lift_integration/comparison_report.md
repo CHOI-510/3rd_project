@@ -76,3 +76,7 @@ robot2 Nav2 lifecycle 활성화와 동시 MoveTo는 남아 있다. Fake smoke는
 운반 단계에서 실패했다. GUI/Web 직접 조작은 수행하지 않았다.
 
 [두 로봇 Run 보고서](run_004_dual_physics_scan/report.md) · [센서 그래프](run_004_dual_physics_scan/figures/measurements.png)
+
+### 사용자 재시험 (Run 005, 2026-12-12)
+
+병합 후 사용자 GPU B에서 수행한 별도 수동 재시험은 [Run 005 보고서](run_005_user_retest/report.md)와 [측정 원자료](run_005_user_retest/measurements.csv)에 보존했다. 두 Bridge 모두 준비 로그와 `phase raise`/결과 토픽 응답을 보였으나, lift_1/2 모두 `fail timeout`이었다. `fail busy`는 raise 종료 전에 lower를 보낸 순서에서 관측됐다. 사용자는 Play 직후 차량이 천장 쪽으로 튀었다고 보고했으나 USD 경로 및 물리 텔레메트리가 없어 원인은 특정할 수 없다. 이는 기존 성공 Run 002/003과 별도 환경에서의 실패 재현으로 보존하며, 기존 데이터를 덮어쓰지 않는다. 성공한 물리 승강 여부는 사용자 환경에서 아직 재확인이 필요하다.

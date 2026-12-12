@@ -1,0 +1,47 @@
+{
+  "experiment_id": "issue_022_lift_integration",
+  "run_id": "run_005_user_retest_20261212_isaacsim01",
+  "date": "2026-12-12",
+  "host": "IsaacSim01",
+  "issue": "#22",
+  "pr": [24, 25],
+  "branch": "docs/issue22-lift-retest",
+  "commit_sha": "908e88130dc70ef3e2b53c9cdd56e1a8024026df",
+  "working_tree_changes_during_user_run": null,
+  "purpose": "사용자 GPU B 환경에서 병합된 변경의 lift_1/lift_2 직접 명령 결과와 Play 직후 차량 거동 기록",
+  "hypotheses": [
+    "Bridge 및 Isaac 토픽 연결이 실제 명령/결과 왕복까지 되는가",
+    "리프트 물리 동작이 timeout 전에 목표에 도달하는가",
+    "Play 직후 차량 비정상 이동이 lift 접촉/배치/물리 초기화와 관련 있는가"
+  ],
+  "conditions": {
+    "host_hardware": "RTX 5080 Laptop 16GB; CPU/RAM/GPU utilization not captured",
+    "os": null,
+    "ros": "ROS 2 Jazzy",
+    "isaac_sim": "5.1",
+    "rmw": "rmw_fastrtps_cpp",
+    "ros_domain_id": 138,
+    "active_robots": null,
+    "equipment": ["lift_1", "lift_2"],
+    "backend": "Isaac Sim equipment bridge; exact scene/config snapshot unavailable",
+    "mode": "real Isaac physics; exact vehicle payload/config not confirmed",
+    "launch_commands": [
+      "ROS_DOMAIN_ID=138 isaacpjt/repair_shop/run_isaac.sh",
+      "ros2 topic echo /lift_1/equip_result",
+      "ros2 topic echo /lift_2/equip_result",
+      "ros2 topic pub --once /lift_1/equip_cmd std_msgs/msg/String \"{data: 'manual-l1-up raise'}\"",
+      "ros2 topic pub --once /lift_1/equip_cmd std_msgs/msg/String \"{data: 'manual-l1-down lower'}\"",
+      "ros2 topic pub --once /lift_2/equip_cmd std_msgs/msg/String \"{data: 'manual-l2-up raise'}\"",
+      "ros2 topic pub --once /lift_2/equip_cmd std_msgs/msg/String \"{data: 'manual-l2-down lower'}\""
+    ]
+  },
+  "started_at": null,
+  "ended_at": null,
+  "status": "FAIL_PHYSICAL_MOTION; PASS_BRIDGE_MESSAGE_ROUNDTRIP",
+  "limitations": [
+    "사용자가 공유한 터미널 출력과 관찰에만 근거함",
+    "joint position/velocity, carriage world pose, physics step, elapsed time, GPU 자원 로그 미수집",
+    "화면 캡처 및 USD/config 스냅샷 미제공",
+    "Play 후 차량이 천장으로 튀는 관찰은 정량 측정이 아닌 사용자 보고"
+  ]
+}

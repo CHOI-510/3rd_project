@@ -1,1 +1,2 @@
 run_id,experiment,host,started,finished,branch,commit,issue,status,exit_code,storage,bytes,path
+run_005_user_retest_20261212_isaacsim01,issue_022_lift_integration,IsaacSim01,2026-12-12,,,docs/issue22-lift-retest,908e88130dc70ef3e2b53c9cdd56e1a8024026df,#22,"FAIL_PHYSICAL_MOTION; PASS_BRIDGE_MESSAGE_ROUNDTRIP",N/A,user-shared terminal output,,,experiments/issue_022_lift_integration/run_005_user_retest
