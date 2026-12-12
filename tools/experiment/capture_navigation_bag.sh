@@ -16,7 +16,7 @@ while (( $# )) && [[ "$1" != -- ]]; do
     *) echo "Invalid robot ID: $1" >&2; exit 2 ;;
   esac
   for suffix in scan odom odometry/filtered imu wheel_states wheel/odom amcl_pose \
-      tf tf_static cmd_vel move_to/_action/status; do
+      tf tf_static cmd_vel cmd_vel_nav cmd_vel_smoothed cmd_vel_monitored drive_mode collision_monitor_state move_to/_action/status navigate_to_pose/_action/status navigate_to_pose/_action/feedback; do
     topics+=("/$1/$suffix")
   done
   shift
