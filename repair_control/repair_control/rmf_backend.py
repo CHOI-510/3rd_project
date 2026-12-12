@@ -77,6 +77,17 @@ class RmfIo:
                                          lambda m, r=rid: self._on_pose(r, m), 10, callback_group=node.cb)
             self._cancel[rid] = node.create_client(CancelGoal, move + '/_action/cancel_goal',
                                                    callback_group=node.cb)
+        # 장비가 잠근 구역을 알린다 (adapter 가 lane close 에 쓴다 · 승인과 진입 차단은 reservations 가 한다)
+        self._zones, self._zone_msg = None, String
+        self._zone_pub = node.create_publisher(String, '/repair_rmf/zone_locks', latched)
+        self._reservations = node.reservations
+        node.create_timer(0.5, self._publish_zones, callback_group=node.cb)
+
+    def _publish_zones(self):
+        zones = self._reservations.zone_snapshot()
+        if zones != self._zones:
+            self._zones = zones
+            self._zone_pub.publish(self._zone_msg(data=json.dumps({'seq': time.time_ns(), 'zones': zones})))
 
     def _on_response(self, msg):
         self._responses[msg.request_id] = json.loads(msg.json_msg)
