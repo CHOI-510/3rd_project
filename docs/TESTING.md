@@ -40,7 +40,7 @@ ros2 run repair_control db_report --db /tmp/repair_fake.db
 - [ ] 변경한 YAML이 유효하고 세 PC의 인터페이스와 commit ID가 일치한다.
 - [ ] fake smoke 완료 후 실제 기능을 하나씩 교체한다. 주행은 Nav2의 도착·실패·취소, 비전은 base frame 좌표, 팔은 실제 집기·놓기 동작을 확인한다.
 - [ ] PC B에서 GUI와 작업자 웹이 동일한 관제 상태를 보여 주고 원하는 작업장 요청·완료가 반영된다.
-- [ ] 장비: `fake_all.launch.py equipment:=true` 에서 GUI · 웹 버튼으로 리프트 올리기 · 내리기 · 정지, 차량 입고 → 출고, 지게차 부르기 → 꺼내기 → 내려놓기 → 복귀. 규칙 거절(올라간 리프트로 입고 · 작업 중 출고 등)이 메시지로 뜨는지. `cli status` 의 [장비] · `db_report` 의 [장비].
+- [ ] 장비: `fake_all.launch.py equipment:=true` 에서 GUI · 웹 버튼으로 리프트 올리기 · 내리기 · 정지, 차량 입고 → 출고, 지게차 부르기 → 꺼내기 → 내려놓기 → 복귀. 규칙 거절(올라간 리프트로 입고 · 작업 중 출고 등)이 메시지로 뜨는지. **동선 잠금**: 로봇을 `lift_1_tray` 로 소환한 뒤 차량 리프트 1 입고 → 거절 팝업(로봇 이름) · 로봇 충전소 복귀 후 다시 → 이동 중 상단 노란 경고 띠 · 정비구역 「입출고 중」→ 끝나면 「만실」. 웹 화면만은 `?demo=1`. `cli status` 의 [장비] · `db_report` 의 [장비].
 - [ ] 장비 Isaac: `real:=lift_1,lift_2` 로 Isaac 리프트가 실제로 오르내리는지 (상엽).
 
 [PC별 통합 절차](MERGE.md) · [장비 검증 명령](EQUIPMENT.md)
