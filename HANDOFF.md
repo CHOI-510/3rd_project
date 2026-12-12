@@ -33,3 +33,7 @@ D12는 별도 계약으로 제안한다. `WorkRequest` 및 `Summon` 요청에 �
 다른 로봇 ID로 장비 실행 및 SQLite 기록이 가능한 경계 결함을 재현했다. D10의 실행 중 Offline 전이와 관제 백엔드의 무중단 전환에는 현재 검증할 수 있는 본체 경로가 없다. 런타임 변경 요청이 성공하더라도 기존 RMF 객체는 유지되며, 재시작 시 미완료 작업은 기존 정책으로 취소된다. 이 브랜치는 테스트 및 관측 자료를 제공한다.
 
 최종 라이브 검증은 `run_20261212T163930089570Z_jeong_d10_fsm_compat_104f6490`이다. [실패 재현 JSON](experiments/issue_026_rmf_backend/run_20261212T163930089570Z_jeong_d10_fsm_compat_104f6490/failure_reproduction.json)에서 실제 배정과 전달 로봇, SQLite 결과, 파라미터 및 재시작 관측을 확인할 수 있다.
+
+## D10 Booking 로봇 가드
+
+작업 브랜치는 `agent/l23-d10-robot-identity-guard`다. 가드는 RMF 상태의 fleet·로봇·진행 상태 및 해당 명령의 실행 허용 목록을 장비 명령 직전에 검증한다. [경계 검증 보고서](D10_FSM_COMPAT_REPORT.md)의 다른 로봇 실행 결함은 당시 기준의 재현이다. 현재 E2E는 두 방향 거절 및 정상 재전달을 검사한다. 결과, 실행 ID와 D7/D11 분리 재현은 [로봇 소유권 수정 보고서](D10_ROBOT_IDENTITY_GUARD_REPORT.md)에 있다.

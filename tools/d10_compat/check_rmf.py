@@ -1,13 +1,7 @@
 """Drive the baseline RMF/Fake harness with extra boundary observations."""
 import json
-import time
 
 import verify_live
-from repair_common.config_loader import load_equipment, load_locations
-from repair_control.events import EventLog
-from repair_control.reservations import Reservations
-from repair_control.task_manager import TaskManager
-from repair_database.db import RepairDB
 from repair_control.fake_equipment_executor import FakeEquipmentExecutor
 
 
@@ -45,60 +39,10 @@ class BoundaryProbe(FakeEquipmentExecutor):
                        observed_route_lock='held', classification='no_inflight_offline_contract')
 
 
-def verify_foreign_robot(node, io, robots, actions, spin):
-    locs = load_locations()
-    node.db = RepairDB('foreign_robot.db')
-    node.tasks = TaskManager(locs)
-    node.events = EventLog(node.get_logger(), node.db)
-    node.reservations = Reservations(locs['zones'])
-    io._reservations = node.reservations
-    executor = FakeEquipmentExecutor(node, io, load_equipment(), delay=.30)
-    task = executor.submit(node.tasks.default_workplace, 'forklift', 'home')
-    deadline = time.monotonic() + 14
-    pending = []
-    try:
-        while not task.finished():
-            assert time.monotonic() < deadline
-            spin()
-            executor.tick()
-            while not actions.empty():
-                pending.append(actions.get_nowait())
-            if executor.booking and pending:
-                assigned, category, description, execution = pending.pop(0)
-                foreign = next(robot for robot in robots if robot != assigned)
-                booking = robots[assigned][0].more().current_task_id()
-                accepted = executor.deliver(booking, category, description, execution, robot_id=foreign)
-                record('foreign_robot_delivery', booking=booking, assigned_robot=assigned,
-                       supplied_robot=foreign, expected='rejected', accepted=accepted,
-                       classification='existing_defect' if accepted else 'rejected')
-                assert accepted, 'baseline defect changed; review ownership'
-        assert task.step == 'COMPLETE'
-        assert executor.clients['forklift'].starts == 1
-        row = node.db.tasks()[0]
-        assert row['robots'] == foreign and row['state'] == 'SUCCESS'
-        assert io.status(executor.booking) == 'completed'
-        assert not node.db.write_errors
-        record('foreign_robot_terminal', booking=executor.booking, assigned_robot=assigned,
-               sqlite_robot=row['robots'], state=row['state'], starts=1, rmf_status='completed')
-    finally:
-        node.db.close()
-
-
 def main():
-    original_verify = verify_live.verify
-
-    def verify(node, io, robots, actions, spin, scenario):
-        if scenario is None:
-            verify_foreign_robot(node, io, robots, actions, spin)
-        else:
-            original_verify(node, io, robots, actions, spin, scenario)
-
     verify_live.FakeEquipmentExecutor = BoundaryProbe
-    verify_live.verify = verify
-    verify_live.SCENARIOS += [
-        ('offline_during_run', 'success', .80, 'COMPLETE', 'completed', 1, False),
-        None,
-    ]
+    verify_live.SCENARIOS.append(
+        ('offline_during_run', 'success', .80, 'COMPLETE', 'completed', 1, False))
     verify_live.main()
 
 

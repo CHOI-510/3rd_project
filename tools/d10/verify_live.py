@@ -34,6 +34,8 @@ SCENARIOS = [
     ('missing', 'missing', 0, 'TIMEOUT', 'canceled', 1, True),
     ('redelivery', 'success', .30, 'COMPLETE', 'completed', 1, False),
     ('cancel', 'success', .65, 'CANCELED', 'canceled', 1, False),
+    ('identity_robot1', 'success', .30, 'COMPLETE', 'completed', 1, False),
+    ('identity_robot2', 'success', .30, 'COMPLETE', 'completed', 1, False),
     ('duplicate_completion', 'success', .30, 'COMPLETE', 'completed', 1, False),
 ]
 
@@ -127,12 +129,20 @@ def verify(node, io, robots, actions, spin, scenario):
     node.reservations = Reservations(load_locations().get('zones'))
     # RmfIo was created once. Keep its snapshot source aligned with the fixture.
     io._reservations = node.reservations
-    executor = FakeEquipmentExecutor(node, io, load_equipment(), outcome=fault,
+    identity_robot = name.removeprefix('identity_') if name.startswith('identity_') else None
+    for rid, (handle, _, _) in robots.items():
+        more = handle.more()
+        commission = more.commission()
+        commission.accept_dispatched_tasks = identity_robot in (None, rid)
+        more.set_commission(commission)
+    executor = FakeEquipmentExecutor(node, io, load_equipment(), fleet='l3_fake',
+                                     authorized_robots=robots, outcome=fault,
                                      delay=delay, timeout=1.0, rmf_timeout=12.)
     t0 = time.monotonic()
     task = executor.submit(node.tasks.default_workplace, 'forklift', 'home')
     in_progress, delivered = None, None
     pending = []
+    rejected_robot = None
     try:
         while not task.finished():
             assert time.monotonic() - t0 < 16, (name, task.step)
@@ -141,13 +151,25 @@ def verify(node, io, robots, actions, spin, scenario):
             while not actions.empty():
                 pending.append(actions.get_nowait())
             if executor.booking and pending:
-                rid, category, description, execution = pending.pop(0)
+                rid, category, description, execution = pending[0]
                 assert rid in robots, 'unexpected navigation'
                 booking = robots[rid][0].more().current_task_id()
-                assert executor.deliver(booking, category, description, execution, robot_id=rid), (name, booking, executor.booking)
+                # An action callback can arrive before its separate state feed.
+                if io.booking_state(executor.booking) is None or io.status(executor.booking) != 'underway':
+                    continue
+                pending.pop(0)
+                if identity_robot is not None:
+                    assert rid == identity_robot
+                    rejected_robot = next(robot for robot in robots if robot != rid)
+                    assert not executor.deliver(booking, category, description, execution, robot_id=rejected_robot)
+                    assert not task.robot_ids and executor.execution is None
+                    assert not node.db.equipment_locks() and not node.db._all('SELECT * FROM equipment_log')
+                    assert not node.db._all("SELECT * FROM tasks WHERE state = 'SUCCESS'")
+                assert executor.deliver(booking, category, description, execution, robot_id=rid), (
+                    name, booking, executor.booking, io.booking_state(executor.booking))
                 delivered = (booking, category, description, execution)
                 if name == 'redelivery':
-                    assert not executor.deliver(*delivered)
+                    assert not executor.deliver(*delivered, robot_id=rid)
             if task.step == 'IN_PROGRESS' and in_progress is None:
                 in_progress = time.monotonic() - t0
                 assert node.db.equipment_locks()
@@ -156,7 +178,7 @@ def verify(node, io, robots, actions, spin, scenario):
         if name == 'duplicate_completion':
             # Replay a completion and a full callback after the terminal state.
             executor.results.put((True, 'COMPLETE'))
-            assert not executor.deliver(*delivered)
+            assert not executor.deliver(*delivered, robot_id=rid)
             executor.tick()
         assert task.step == expected, (name, task.step, node.db.tasks())
         assert io.status(executor.booking) == rmf_status, (name, io.status(executor.booking))
@@ -170,7 +192,7 @@ def verify(node, io, robots, actions, spin, scenario):
         assert not node.db.write_errors
         record = dict(scenario=name, outcome=task.step, rmf_status=rmf_status, starts=starts,
                       reservation_retained=locked, in_progress_wall_s=in_progress,
-                      terminal_wall_s=time.monotonic() - t0, booking=executor.booking, robot=rid)
+                      terminal_wall_s=time.monotonic() - t0, booking=executor.booking, robot=rid, rejected_robot=rejected_robot)
         print(json.dumps(record), flush=True)
         with open('measurements.jsonl', 'a') as output:
             output.write(json.dumps(record) + '\n')

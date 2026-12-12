@@ -1,6 +1,6 @@
 """Opt-in D10 controller for a dedicated Fake RMF fleet.
 
-The transport supplies send/response/status (RMF task API), and its action
+The transport supplies send/response/status and booking_state (RMF task API), and its action
 callback calls deliver with the current booking and the action description.
 Drive tick and deliver from the same event loop.
 """
@@ -52,12 +52,16 @@ class FakeEquipmentClient:
 class FakeEquipmentExecutor:
     """One task per fixture run. RMF and equipment terminals are independent."""
 
-    def __init__(self, node, io, config, *, outcome='success', delay=0.05, timeout=1.0, rmf_timeout=20.0):
+    def __init__(self, node, io, config, *, fleet, authorized_robots, outcome='success', delay=0.05, timeout=1.0, rmf_timeout=20.0):
         if outcome not in {'success', 'failure', 'offline', 'missing'}:
             raise ValueError('invalid Fake outcome')
         if not (0 <= delay < math.inf and 0 < timeout < math.inf and 0 < rmf_timeout < math.inf):
             raise ValueError('invalid Fake timing')
         self.node, self.io, self.rmf_timeout = node, io, rmf_timeout
+        self.fleet = fleet
+        self.authorized_robots = frozenset(authorized_robots)
+        if not self.fleet or not self.authorized_robots or '' in self.authorized_robots:
+            raise ValueError('a Fake fleet and equipment-authorized robot IDs are required')
         self.clients = {eid: FakeEquipmentClient(outcome, delay, timeout)
                         for eid in config['equipment']}
         self.manager = EquipmentManager(node, config, self.clients.__getitem__)
@@ -93,7 +97,7 @@ class FakeEquipmentExecutor:
         self.deadline = time.monotonic() + self.rmf_timeout
         self.io.send({
             'type': 'dispatch_task_request',
-            'request': {'category': 'compose', 'description': {
+            'request': {'fleet_name': self.fleet, 'category': 'compose', 'description': {
                 'category': CATEGORY, 'phases': [{'activity': {
                     'category': 'perform_action', 'description': {
                         'category': CATEGORY, 'description': self.description,
@@ -109,11 +113,16 @@ class FakeEquipmentExecutor:
         """Return False for premature, foreign, replayed or stopped deliveries."""
         if (not self.booking or booking != self.booking or category != CATEGORY
                 or description != self.description or self.execution is not None
-                or self.stop_reason or self.task.finished() or self.io.status(booking) in TERMINAL or not execution.okay()):
+                or self.stop_reason or self.task.finished() or self.task.cancel_event.is_set()
+                or time.monotonic() >= self.deadline or robot_id not in self.authorized_robots
+                or not execution.okay()):
+            return False
+        # The callback supplies a claimed identity. Authorize only against the
+        # current RMF relay snapshot for the exact booking accepted at submit.
+        if self.io.booking_state(booking) != ('underway', self.fleet, robot_id):
             return False
         self.execution = execution
-        if robot_id:
-            self.task.robot_ids.append(robot_id)
+        self.task.robot_ids.append(robot_id)
         accepted, reason = self.manager.command(*self.command, on_result=self.results.put)
         if not accepted:
             client = self.clients[self.command[0]]

@@ -57,7 +57,7 @@ class RmfIo:
         self._request_type, self._cancel_type = ApiRequest, CancelGoal
         latched = QoSProfile(depth=50, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._responses, self._tasks, self._active, self._poses = {}, {}, {}, {}
-        self._labels, self._finished = {}, {}
+        self._labels, self._finished, self._booking_states = {}, {}, {}
         self.on_replay = None             # f(booking_id): 끝난 booking 이 다시 시작됨
         self._cancel = {}
         self._tf = {}
@@ -102,6 +102,18 @@ class RmfIo:
             self._finished[task_id] = max(start, self._finished.get(task_id, 0))
         elif status and task_id in self._finished and start > self._finished[task_id] and self.on_replay:
             self.on_replay(task_id)       # 시작 시각이 더 새로운 실행 = 늦게 온 옛 상태가 아니라 재실행
+        assigned = data.get('assigned_to')
+        group, robot = None, None
+        if isinstance(assigned, dict):
+            group, robot = assigned.get('group'), assigned.get('name')
+        self._booking_states[task_id] = (status, group, robot)
+
+    def booking_state(self, booking):
+        """Return status, fleet and robot from one RMF update; terminals are sticky for D10."""
+        state = self._booking_states.get(booking)
+        if booking in self._finished and state and state[0] not in TERMINAL:
+            return None
+        return state
 
     def _on_status(self, rid, msg):
         self._active[rid] = any(s.status in (1, 2, 3) for s in msg.status_list)   # accepted · executing · canceling

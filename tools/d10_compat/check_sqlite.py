@@ -14,6 +14,8 @@ EXPECTED = {
     'missing': ('FAILED', 'FAILED'),
     'redelivery': ('SUCCESS', 'SUCCESS'),
     'cancel': ('CANCELED', 'STOPPED'),
+    'identity_robot1': ('SUCCESS', 'SUCCESS'),
+    'identity_robot2': ('SUCCESS', 'SUCCESS'),
     'duplicate_completion': ('SUCCESS', 'SUCCESS'),
     'offline_during_run': ('SUCCESS', 'SUCCESS'),
 }
@@ -38,6 +40,9 @@ def main():
         assert state == expected_task and robot == row['robot']
         assert f'{row["outcome"]}; booking={row["booking"]}; rmf={row["rmf_status"]};' in note
         assert len(equipment) == row['starts']
+        if scenario.startswith('identity_'):
+            assert robot == scenario.removeprefix('identity_')
+            assert row['rejected_robot'] and row['rejected_robot'] != robot
         assert locks == ([('forklift', 'forklift_area')] if row['reservation_retained'] else [])
         if expected_equipment is None:
             assert not equipment

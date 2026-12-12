@@ -254,15 +254,22 @@ def test_replay_of_a_finished_booking_is_cancelled_and_blocks_until_stopped(tmp_
 
 def test_only_a_newer_start_time_counts_as_a_replay():
     io = rmf_backend.RmfIo.__new__(rmf_backend.RmfIo)
-    io._tasks, io._labels, io._finished, seen = {}, {}, {}, []
+    io._tasks, io._labels, io._finished, io._booking_states, seen = {}, {}, {}, {}, []
     io.on_replay = seen.append
 
     def state(status, start):
         msg = type('M', (), {'data': json.dumps({'booking': {'id': 't'}, 'status': status,
-                                                  'unix_millis_start_time': start})})
+                                                  'unix_millis_start_time': start,
+                                                  'assigned_to': {'group': 'fake', 'name': 'robot2'}})})
         io._on_task(msg)
-    for status, start in (('underway', 100), ('completed', 100), ('underway', 100)):
-        state(status, start)
+    assert io.booking_state('unknown') is None
+    state('underway', 100)
+    assert io.booking_state('t') == ('underway', 'fake', 'robot2')
+    state('completed', 100)
+    assert io.booking_state('t') == ('completed', 'fake', 'robot2')
+    state('underway', 100)
+    assert io.booking_state('t') is None
     assert not seen
     state('underway', 200)
     assert seen == ['t']
+    assert io.booking_state('t') is None
