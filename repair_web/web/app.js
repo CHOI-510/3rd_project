@@ -16,7 +16,7 @@ const TASK_STATE = [
 const PROG = ['접수', '운반', '정비 중', '회수 배정', '회수', '완료'];
 const EQUIP_STATE = [['대기', '#1e8a4c'], ['동작 중', '#1f5fbf'], ['실패', '#c8362f'], ['연결 없음', '#5b6b82']];
 const OP_LABEL = { raise: '올리기', lower: '내리기', goto: '부르기', pick: '꺼내기', place: '내려놓기', home: '복귀', enter: '입고', exit: '출고' };
-const BAY_STATE = [['차 없음', '#5b6b82'], ['차 있음', '#1e8a4c'], ['정비 중', '#8a5a00'], ['입출고 중', '#1f5fbf']];
+const BAY_STATE = [['공실', '#5b6b82'], ['만실 · 대기', '#1e8a4c'], ['만실 · 정비 중', '#8a5a00'], ['입출고 중', '#1f5fbf']];
 const POS_LABEL = { lowered: '내려감', raised: '올라감', moving: '움직이는 중', unknown: '확인 필요',
   tire_rack: '타이어 랙', handoff: '전달 구역', forklift_home: '지게차 대기',
   parking_1: '주차 1', parking_2: '주차 2', lift_1: '정비구역 1', lift_2: '정비구역 2' };
@@ -28,6 +28,10 @@ const $ = (id) => document.getElementById(id);
 const hms = (d) => [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+function popup(msg) {                                // 거절된 장비 명령 (로봇이 동선에 있음 등) · 확인 눌러야 닫힘
+  $('popMsg').textContent = msg;
+  $('pop').classList.add('show');
+}
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._h); toast._h = setTimeout(() => t.classList.remove('show'), 3000);
@@ -49,7 +53,7 @@ function call(key, req) {
   const [name, type] = SRV[key];
   new ROSLIB.Service({ ros, name, serviceType: type }).callService(
     new ROSLIB.ServiceRequest(req),
-    (res) => toast(res.message || (res.success ? '완료' : '응답')),
+    (res) => (key === 'equip' && res.accepted === false ? popup : toast)(res.message || (res.success ? '완료' : '응답')),
     (err) => toast(`오류: ${err}`));
 }
 

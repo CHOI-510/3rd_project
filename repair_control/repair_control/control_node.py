@@ -77,7 +77,7 @@ class ControlNode(Node):
         self.allocator = Allocator(robots_cfg['battery']['assign_min'])
         self.battery = BatteryModel(robots_cfg['battery'])
         self.inventory = Inventory(self.db.load_inventory(load_inventory()), on_change=self.db.save_inventory)
-        self.reservations = Reservations()
+        self.reservations = Reservations(self.locs.get('zones'))
         for r in self.robots.values():
             self.reservations.try_acquire(r.home, r.id)
         self.mover = make_backend(self.declare_parameter('move_backend', 'reservations').value, self)

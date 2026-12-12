@@ -98,3 +98,29 @@ def test_equipment_config():
             assert d['lift'] in lifts, f'{wp}: lift {d["lift"]} 가 equipment.yaml 리프트가 아님'
         if v['kind'] == 'forklift':
             assert v.get('home'), k
+
+
+def test_zones_and_routes():
+    from repair_common.config_loader import load_equipment
+    zones = LOCS.get('zones') or {}
+    for z, c in zones.items():
+        for p in (c or {}).get('places') or []:
+            assert p in PLACES, f'{z}: places {p} 없음'
+            w = PLACES[p].get('wait')
+            assert w not in (c.get('places') or []), f'{z}: {p} 의 wait {w} 가 같은 구역 안'
+        rect = (c or {}).get('rect')
+        assert rect is None or (len(rect) == 4 and rect[0] < rect[2] and rect[1] < rect[3]), z
+    eq = load_equipment()
+    routes = eq.get('routes') or {}
+    lifts = {k for k, v in eq['equipment'].items() if v.get('kind') == 'lift'}
+    for lift, zs in (routes.get('vehicle') or {}).items():
+        assert lift in lifts, lift
+        assert all(z in zones for z in zs), zs
+    assert all(z in zones for z in routes.get('forklift') or [])
+    homes = {r['home'] for r in ROBOTS['robots'].values()}
+    for z, c in zones.items():                                  # 충전소가 동선 안이면 차가 영영 못 들어감
+        rect = (c or {}).get('rect')
+        for h in homes:
+            if rect:
+                x, y = PLACES[h]['x'], PLACES[h]['y']
+                assert not (rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]), f'{h} 가 {z} 안'

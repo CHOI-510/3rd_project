@@ -37,8 +37,8 @@ EQUIP_STATE = {
     EquipmentState.FAILED: ('실패', '#c8423b'), EquipmentState.OFFLINE: ('연결 없음', '#6b7a8c'),
 }
 BAY_STATE = {
-    BayState.EMPTY: ('차 없음', '#6b7a8c'), BayState.PARKED: ('차 있음', '#2e9d5b'),
-    BayState.IN_SERVICE: ('정비 중', '#d79a1e'), BayState.MOVING: ('입출고 중', '#2f6fb2'),
+    BayState.EMPTY: ('공실', '#6b7a8c'), BayState.PARKED: ('만실 · 대기', '#2e9d5b'),
+    BayState.IN_SERVICE: ('만실 · 정비 중', '#d79a1e'), BayState.MOVING: ('입출고 중', '#2f6fb2'),
 }
 POS_LABEL = {'lowered': '내려감', 'raised': '올라감', 'moving': '움직이는 중', 'unknown': '확인 필요'}
 OP_LABEL = {'raise': '올리기', 'lower': '내리기', 'goto': '부르기', 'pick': '꺼내기', 'place': '내려놓기',
@@ -56,6 +56,7 @@ class GuiNode(Node):
         super().__init__('worker_gui')
         self.status = None
         self.messages = deque(maxlen=50)          # 서비스 응답 → 화면 스레드로 전달
+        self.popups = deque(maxlen=10)            # 거절된 장비 명령 → 팝업 (로봇이 동선에 있음 등)
         self.create_subscription(SystemStatus, names.SYSTEM_STATUS, self._on_status, 10)
         self.cli = {
             'work': self.create_client(WorkRequest, names.WORK_REQUEST),
@@ -76,7 +77,13 @@ class GuiNode(Node):
             self.messages.append('관제 연결 안 됨')
             return
         fut = cli.call_async(req)
-        fut.add_done_callback(lambda f: self.messages.append(getattr(f.result(), 'message', '응답 없음')))
+        fut.add_done_callback(lambda f: self._on_reply(key, f.result()))
+
+    def _on_reply(self, key, res):
+        msg = getattr(res, 'message', '응답 없음')
+        self.messages.append(msg)
+        if key == 'equip' and not getattr(res, 'accepted', True):
+            self.popups.append(msg)
 
 
 def _cell(text, color=None, bold=False):
@@ -320,6 +327,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def refresh(self):
         while self.node.messages:
             self.statusBar().showMessage(self.node.messages.popleft(), 5000)
+        while self.node.popups:                  # 모달 대신 show() → 화면 갱신 타이머가 멈추지 않게
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, '장비 명령 거절',
+                                        self.node.popups.popleft(), QtWidgets.QMessageBox.Ok, self)
+            box.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            box.show()
         s = self.node.status
         if s is None:
             return

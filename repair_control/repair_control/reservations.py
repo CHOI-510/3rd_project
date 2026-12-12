@@ -6,6 +6,9 @@
 - 출발하는 순간 이전 장소 예약은 풀린다.
 - 작업장 대기 칸(park)에 서 있는 로봇은 wait 지점으로 옮기지 않고 그 자리에서 기다린다.
 경로 자체는 Nav2(A* 계열 플래너)가 짜고, 서로 마주치면 LiDAR 로 피한다.
+- 구역(zone · locations.yaml zones): 차량 · 지게차처럼 로봇을 피하지 않는 장비가 움직이는 동안 잠근다.
+  잠긴 구역의 places 는 예약 불가 → 로봇은 wait 지점에서 기다린다.
+  잠글 때 구역 안(rect) · 구역 장소(places)에 로봇이 있거나 가는 중이면 잠그지 않고 이유를 돌려준다.
 ★ Open-RMF 를 붙이면 이 역할은 RMF traffic schedule 로 넘어간다.
 """
 import threading
@@ -17,12 +20,39 @@ WAIT_POLL = 0.5
 
 
 class Reservations:
-    def __init__(self):
+    def __init__(self, zones: dict = None):
         self._lock = threading.Lock()
         self.owner = {}            # 장소 → robot_id
+        self.zones = {z: dict(c or {}) for z, c in (zones or {}).items()}
+        self.zone_owner = {}       # 구역 → 잠근 장비 id
+        self.place_zones = {}      # 장소 → [구역]
+        for z, c in self.zones.items():
+            for p in c.get('places') or []:
+                self.place_zones.setdefault(p, []).append(z)
+
+    def label(self, zone: str) -> str:
+        return self.zones.get(zone, {}).get('label', zone)
+
+    def _zone_lock_of(self, loc):
+        """그 장소를 막고 있는 (구역, 장비) · 없으면 None. lock 안에서."""
+        for z in self.place_zones.get(loc, []):
+            h = self.zone_owner.get(z)
+            if h:
+                return z, h
+        return None
+
+    def blocker(self, loc: str) -> str:
+        """화면 · 로그용: 그 장소를 막고 있는 것 (로봇 id 또는 '장비 · 구역')."""
+        with self._lock:
+            zl = self._zone_lock_of(loc)
+            if zl:
+                return f'{zl[1]} 이동 중 · {self.label(zl[0])}'
+            return self.owner.get(loc) or ''
 
     def try_acquire(self, loc: str, robot_id: str) -> bool:
         with self._lock:
+            if self._zone_lock_of(loc):
+                return False
             cur = self.owner.get(loc)
             if cur in (None, robot_id):
                 self.owner[loc] = robot_id
@@ -37,6 +67,61 @@ class Reservations:
     def snapshot(self) -> dict:
         with self._lock:
             return dict(self.owner)
+
+    # ── 구역 잠금 (장비)
+    def _robot_in(self, zone, robot):
+        """로봇이 그 구역에 걸리는 이유 · 없으면 ''. lock 안에서."""
+        c = self.zones.get(zone, {})
+        places = set(c.get('places') or [])
+        for p, rid in self.owner.items():
+            if rid == robot.id and p in places and p != robot.location:
+                return f'{p} 로 가는 중'
+        if robot.location in places:
+            return f'{robot.location} 에 있음'
+        rect = c.get('rect')
+        x, y = getattr(robot, 'x', None), getattr(robot, 'y', None)
+        if rect and len(rect) == 4 and x is not None and y is not None:
+            x0, y0, x1, y1 = rect
+            if min(x0, x1) <= x <= max(x0, x1) and min(y0, y1) <= y <= max(y0, y1):
+                return f'동선 안 ({x:.1f}, {y:.1f})'
+        return ''
+
+    def lock_zones(self, zones, holder: str, robots) -> tuple:
+        """구역들을 holder(장비) 이름으로 한꺼번에 잠근다 → (ok, 이유).
+        다른 장비가 잠갔거나 로봇이 걸려 있으면 아무것도 잠그지 않는다."""
+        zones = [z for z in zones or [] if z in self.zones]
+        with self._lock:
+            for z in zones:
+                h = self.zone_owner.get(z)
+                if h not in (None, holder):
+                    return False, f'{self.label(z)} 사용 중 ({h})'
+            hits = []
+            for r in robots:
+                for z in zones:
+                    why = self._robot_in(z, r)
+                    if why:
+                        hits.append((r, z, why))
+                        break
+            if hits:
+                who = ', '.join(f'{r.id}({getattr(r, "label", r.id)}) - {self.label(z)}, {why}' for r, z, why in hits)
+                return False, f'로봇: {who}'
+            for z in zones:
+                self.zone_owner[z] = holder
+            return True, ''
+
+    def unlock_zones(self, holder: str):
+        with self._lock:
+            for z in [k for k, v in self.zone_owner.items() if v == holder]:
+                del self.zone_owner[z]
+
+    def zone_snapshot(self) -> dict:
+        with self._lock:
+            return dict(self.zone_owner)
+
+    def blocked_places(self) -> dict:
+        """잠긴 구역 때문에 못 가는 장소 → 장비 id (화면 표시용)."""
+        with self._lock:
+            return {p: h for p in self.place_zones for zl in [self._zone_lock_of(p)] if zl for h in [zl[1]]}
 
 
 def go(node, robot, loc: str, check=lambda: None) -> bool:
@@ -56,6 +141,6 @@ def go(node, robot, loc: str, check=lambda: None) -> bool:
                 return False
         robot.state = RobotState.WAITING
         if not told:
-            node.events.info(f'{loc} 사용 중 ({res.snapshot().get(loc)}) → 대기', robot_id=robot.id, task_id=robot.task_id)
+            node.events.info(f'{loc} 사용 중 ({res.blocker(loc)}) → 대기', robot_id=robot.id, task_id=robot.task_id)
             told = True
         time.sleep(WAIT_POLL)

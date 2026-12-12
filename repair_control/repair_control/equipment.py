@@ -10,6 +10,9 @@ GUI · CLI → /equipment/command → 여기서 검사 → /<장비>/equipment_t
     차량 출고(리프트 → 주차 자리): 리프트가 내려가 있고 멈춰 있을 때 · 그 구역 정비 작업이 끝났을 때 · 주차 자리가 비었을 때
     리프트: 차가 그 리프트로 드나드는 중이면 못 움직임
     지게차: 빈손일 때만 꺼내기(pick) · 들고 있을 때만 내려놓기(place)
+- 동선 잠금 (equipment.yaml routes → locations.yaml zones): 차량 · 지게차는 로봇을 피하지 않으므로
+    명령을 받을 때 그 동선 구역을 잠근다. 구역에 로봇이 있거나 가는 중이면 거절 ("로봇을 옮겨 주세요"),
+    잠긴 동안 로봇은 그 구역 장소로 못 들어가고 wait 지점에서 기다린다. 명령이 끝나면(성공 · 실패 · 정지) 푼다.
 - 정비구역(BayState): 작업장(locations.yaml workplaces) ↔ 리프트(workplaces.*.lift) · 차량 · 진행 중 작업을 묶어 보여준다.
 - 위치 · 화물 상태는 '성공한 명령'으로 관제가 기억한다 (장비 서버가 실제 상태를 확인한 뒤 성공을 돌려주는 계약).
 """
@@ -61,6 +64,7 @@ class EquipmentManager:
         self.items = {eid: Equipment(eid, c or {}, make_client(eid)) for eid, c in (cfg.get('equipment') or {}).items()}
         self.parking = list(cfg.get('parking') or [])
         self.bays = dict(bays or {})
+        self.routes = dict(cfg.get('routes') or {})
 
     def to_msgs(self):
         return [e.to_msg() for e in self.items.values()]
@@ -140,6 +144,10 @@ class EquipmentManager:
             if why:
                 e.message = why
                 return False, f'{e.label}: {why}'
+            why = self._lock_route(e, op, target)
+            if why:
+                e.message = why
+                return False, f'{e.label}: {why}'
             e.state, e.op, e.target = EquipmentState.BUSY, op, target
             getattr(e.client, 'begin', lambda: None)()   # 이 순간부터 들어온 정지는 이 명령의 것
             e.command = f'{op} {target}'.strip()
@@ -185,6 +193,33 @@ class EquipmentManager:
                 return '들고 있는 화물 없음'
         return None
 
+    def route_zones(self, e, op, target) -> list:
+        """이 명령이 지나는 구역 (equipment.yaml routes)."""
+        r = self.routes.get(e.kind)
+        if e.kind == 'vehicle' and isinstance(r, dict):
+            lift = target if op == 'enter' else e.position
+            return list(r.get(lift) or [])
+        return list(r) if isinstance(r, list) else []      # 지게차: 명령 전부 (home 포함)
+
+    def _lock_route(self, e, op, target):
+        """동선 구역을 잠근다 · 못 잠그면 이유 (로봇이 있음 · 다른 장비가 씀). lock 안에서 부른다."""
+        res = getattr(self.node, 'reservations', None)
+        zones = self.route_zones(e, op, target)
+        if res is None or not zones or not hasattr(res, 'lock_zones'):
+            return None
+        ok, why = res.lock_zones(zones, e.id, list(getattr(self.node, 'robots', {}).values()))
+        if ok:
+            return None
+        if why.startswith('로봇: '):
+            verb = {'enter': '입고', 'exit': '출고'}.get(op, op)
+            return f'로봇이 동선에 있어 {verb}할 수 없습니다 [{why[4:]}] · 해당 로봇을 옮긴 뒤 다시 눌러 주세요'
+        return why
+
+    def _unlock_route(self, e):
+        res = getattr(self.node, 'reservations', None)
+        if res is not None and hasattr(res, 'unlock_zones'):
+            res.unlock_zones(e.id)
+
     def _run(self, e, op, target):
         def on_phase(p):
             e.phase = p
@@ -193,6 +228,7 @@ class EquipmentManager:
             ok, msg = e.client.send(op, target, on_phase)
         except Exception as ex:                       # 장비 문제로 관제가 멈추면 안 된다
             ok, msg = False, f'내부 오류: {ex}'
+        self._unlock_route(e)                         # 성공 · 실패 · 정지 모두 (실패로 멈춘 차는 로봇 LiDAR 가 피함)
         db = getattr(self.node, 'db', None)
         if db is not None:
             result = 'SUCCESS' if ok else ('STOPPED' if msg in ('stopped', 'CANCELED', 'FAKE_CANCELED') else 'FAILED')

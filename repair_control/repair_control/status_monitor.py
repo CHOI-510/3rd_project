@@ -65,6 +65,9 @@ class StatusMonitor:
     def _locations(self):
         occupied = {}
         occupied.update(self.node.reservations.snapshot())       # 예약 = 점유 (가는 중 포함)
+        blocked = getattr(self.node.reservations, 'blocked_places', dict)
+        for p, eq in blocked().items():                          # 장비 동선으로 잠긴 장소 → 장비 id
+            occupied.setdefault(p, eq)
         for r in self.node.robots.values():
             if r.state == RobotState.FAILED and r.location:
                 occupied[r.location] = r.id                      # 고장 로봇 자리는 표시 유지
