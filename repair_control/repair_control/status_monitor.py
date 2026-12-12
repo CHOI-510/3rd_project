@@ -31,7 +31,12 @@ class StatusMonitor:
 
     def _tick(self):
         n = self.node
-        n.battery.update(n.robots.values(), self.period)
+        for r, kind in n.battery.update(n.robots.values(), self.period) or []:
+            if kind == 'low':
+                n.events.warn(f'배터리 {r.battery:.0f}% · 자동 배정 기준({n.battery.assign_min:.0f}%) 미만 · '
+                              '지금 작업 끝나면 충전소에서 충전', robot_id=r.id)
+            else:
+                n.events.info(f'배터리 {r.battery:.0f}% · 다시 자동 배정 가능', robot_id=r.id)
         msg = SystemStatus()
         msg.stamp = n.get_clock().now().to_msg()
         msg.estop = n.estop

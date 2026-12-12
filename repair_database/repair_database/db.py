@@ -98,6 +98,15 @@ class RepairDB:
         self._exec('UPDATE tasks SET state=?, finished_at=?, robots=?, note=? WHERE task_id=?',
                    (state_name, time.time(), ','.join(task.robot_ids), note, task.id))
 
+    def abort_unfinished(self, note: str = '관제 재시작으로 중단') -> list:
+        """끝나지 않은 채 남은 작업(관제가 꺼졌을 때 진행 중이던 것)을 CANCELED 로 닫는다 → 닫은 task_id 목록.
+        관제 시작 때 한 번 부른다 (메모리의 작업은 재시작하면 사라지므로 DB 에만 고아로 남는다)."""
+        rows = self._all('SELECT task_id FROM tasks WHERE finished_at IS NULL ORDER BY seq')
+        if rows:
+            self._exec('UPDATE tasks SET state=?, finished_at=?, note=? WHERE finished_at IS NULL',
+                       ('CANCELED', time.time(), note))
+        return [r['task_id'] for r in rows]
+
     def step(self, task_id, robot_id, step, ok, started_at, ended_at):
         self._exec('INSERT INTO task_steps (task_id, robot_id, step, ok, started_at, ended_at) VALUES (?,?,?,?,?,?)',
                    (task_id, robot_id, step, int(bool(ok)), started_at, ended_at))
