@@ -1,0 +1,8 @@
+{
+  "status": "FAIL",
+  "raise_commands": 2,
+  "ok": 0,
+  "timeout": 2,
+  "largest_observed_lift_1_command_delta_m": 1e-06,
+  "lift_2_command_delta_m": 0.0016184
+}
