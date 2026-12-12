@@ -143,8 +143,9 @@ def main():
         if world.is_playing():
             for a in arms:
                 a.step()
-            for e in equipment:
-                e.step()
+        sim_time = world.current_time if world.is_playing() else None
+        for e in equipment:
+            e.step(sim_time)
 
     for a in arms + equipment:
         a.link.close()
