@@ -47,3 +47,30 @@ AMCL은 map→odom, EKF는 odom→base_link를 소유한다. GT 비교는 별도
 EKF 출력 및 TF를 포함한다. EKF 출력 단독으로 readiness를 판정하면 센서
 단절 후 예측 출력이 계속될 수 있다. 초기화 오류나 스트림 단절 시 기존
 주행 제어 경로에서 활성화 차단 또는 정지가 필요하다.
+
+## 저장 장면에서 확인한 입력
+
+`environment_setting_robot1_nav_05.usd`의 robot1은
+`/World/robot1/chassis_link`에 Articulation Root와 RigidBody API가 함께
+있다. 복제 로봇은 실제 복제 결과의 대응 경로를 사용한다. 기존 그래프
+`Actuation.inputs:jointNames` 순서는 `front_left_wheel`,
+`front_right_wheel`, `rear_left_wheel`, `rear_right_wheel`이다.
+`wheel_kinematics_file`의 행 순서도 이 이름 순서에 맞춰야 한다. YAML의
+행렬 값 12개는 ROS double 배열로 전달한다.
+
+장면의 Wheel0–3 DotProduct `inputs:b`에 USD 값 또는 연결이 없다.
+Isaac에서 그래프를 로드한 후 실제 값과 `/clock` epoch를 확인한다.
+`chassis_link`와 ROS `base_link`의 좌표계 일치도 확인한다. 이 확인과
+안전 게이트 연결 전까지 운영 센서 설정은 비어 있다.
+
+Codex 2는 Kit에서 `isaacsim.sensors.physics` 확장을 활성화하고
+`simulation_app.update()` 후 모듈을 가져온다. 물리 IMU에서 중력을 포함해
+읽으며 EKF는 각속도 Z만 사용한다. 휠은 Articulation의 위치·속도와
+사용 가능한 경우 projected joint effort를 발행한다. 속도는 관절 위치의
+랩어라운드 차분을 거치지 않는다.
+
+Clock rewind에서 센서와 Wheel Odometry는 재기준화한다. Jazzy 3.8.4
+합성 실행에서는 `reset_on_time_jump: true`만 적용한 EKF가 낮아진
+timestamp로 복귀하는 데 실패했다. 운영 reset/리스폰은 주행을 차단한
+상태에서 해당 로봇 EKF를 재기동하고, AMCL/Nav2도 새 epoch 및 localization을
+확인한 후 주행을 다시 허용한다. 센서의 `close()`는 physics를 멈춘 뒤 호출한다.
