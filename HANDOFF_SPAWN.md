@@ -195,3 +195,39 @@ bash experiments/four_robot_bringup/run_20261212T170325572171Z_jeong-xps_four_ro
 export EXPERIMENT_RUN_DIR="$PWD/experiments/four_robot_bringup/run_20261212T170154334580Z_jeong-xps_four_robot_bringup_56e4eace"
 bash "$EXPERIMENT_RUN_DIR/commands.sh"
 ```
+
+## 주행 장애 복구 검증 및 GPU 실행 인수인계
+
+실행 전 점검, 6개 조합, ROS 진단 명령, 안전한 GT 복귀와 자원 비교 양식은 [GPU_BRINGUP_CHECKLIST.md](docs/GPU_BRINGUP_CHECKLIST.md)에 있다. 1차 통합은 4대 스폰, PC A·B 각각 2대 활성화가 기본이다. 4대 UI 표시가 필요하면 PC B에 전체 네 대를 등록하고 PC A의 3·4 MoveTo/PickPlace가 미실행인지 확인한다. 기존 관제는 3·4를 OFFLINE 및 초기 홈 좌표로 표시하고 작업에서 제외한다. 실제 3·4 위치나 액션 가용 여부와 별개인 배정 정책이 필요하면 상위 관제 담당자가 상태 모델과 배정 허용 목록을 분리해야 한다. PC C의 기존 Launch는 Detect 서버이며 웹은 PC B에서 제공하고 PC C의 브라우저로 접속할 수 있다.
+
+후속 코드 커밋 `0f9e167`에서 Collision Monitor 출력 자체가 중단되는 경우도 처리했다. 마지막 비영 명령 이후 wall time 0.35초가 지나면 같은 최종 릴레이가 0을 내고 활성 MoveTo의 장애를 유지한다. ROS header freshness는 시뮬레이션 시계, 수신 단절과 watchdog은 monotonic/steady wall time을 사용한다. 릴레이 재시작 뒤 활성 MoveTo가 없는 센서 모드는 이전 비영 명령을 전달하지 않는 것을 CPU mock으로 확인했다. 실행 중 릴레이의 강제 종료와 구동기 내부 명령 보존 시간은 이 시험의 범위 밖이다. USD crate와 Python 소스에서 검증 가능한 구동기 명령 timeout을 찾지 못했다. Codex 3은 GPU에서 IPC/ROS 경로의 발행자와 구동기 timeout을 확인하고, 프로세스 단독 재시작 대신 Nav2와 Isaac을 함께 재초기화한다.
+
+### 실제 ROS Action 재현
+
+실제 MoveTo 서버와 `NavigateToPose` Action test double을 Jazzy DDS에서 연결했다. 센서 및 /clock은 합성 데이터이며 Collision Monitor 출력 경계에는 합성 Twist를 넣었다. 시험은 준비 전 거부, 정상 수락, 장애 후 최종 속도 0과 상위 ABORTED, 하위 취소 요청, 복구 후 이전 명령 차단, 하위 terminal 상태 이후 새 목표 수락을 확인한다. 취소가 거부돼도 하위 목표를 강제로 완료시키기 전까지 차단했다. 실제 240초 Nav2 timeout과 응답 미확인 상태의 복구는 GPU 또는 후속 장시간 시험 항목이다.
+
+전체 colcon 대신 변경하지 않은 `repair_interfaces`만 격리 경로에 빌드했다. 초기 빌드는 약 41.4초 wall time에 성공했다. 원래 colcon 출력은 이 호스트의 `/tmp/repair-spawn-action-log/latest_build/repair_interfaces/`에 있다. `stdout_stderr.log`는 124760 B이다.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=158 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+colcon --log-base /tmp/repair-spawn-action-log build --base-paths repair_interfaces \
+  --build-base /tmp/repair-spawn-action-build --install-base /tmp/repair-spawn-action-install \
+  --packages-select repair_interfaces
+source /tmp/repair-spawn-action-install/local_setup.bash
+export PYTHONPATH="$PWD/repair_common:$PWD/repair_navigation:${PYTHONPATH:-}"
+python3 repair_navigation/test/runtime/move_to_sensor_fault.py delay imu
+python3 repair_navigation/test/runtime/move_to_sensor_fault.py reject imu
+```
+
+Codex 1은 실제 IMU 및 휠 stamp와 /clock epoch, reset 후 baseline, 센서 QoS 및 발행 주기를 GPU에서 확인한다. Codex 3은 `abf4584` 또는 검토된 후속 센서 커밋을 최종 통합에 포함하고, 실제 Collision Monitor 출력 단절부터 Isaac actuator 정지까지 검증한다. 상대 PC의 DDS, 실제 Isaac 재시작, Nav2 전체 lifecycle 및 FSM·DB·UI 실동작은 GPU 검증 대기다.
+
+### 장애 복구 Run 결과
+
+- `run_20261212T171057933024Z_jeong-xps_move_to_fault_0d2b5d89` — IMU 단절 및 취소 지연/거부 각 1회, 실제 Jazzy Action 통신 PASS.
+- `run_20261212T171252205261Z_jeong-xps_move_to_fault_6efbeea2` — CPU 90개 및 Action 7조건 PASS.
+- `run_20261212T171517882064Z_jeong-xps_move_to_fault_540ffe4b` — 최종 CPU 90개, py_compile, git diff --check 및 Action 8조건 PASS. 조건은 IMU·Wheel·EKF·clock·heartbeat·세션 재시작·후단 입력 단절과 IMU 단절 시 취소 거부다.
+
+최종 Run의 `action_metrics.csv`는 조건당 1표본이다. 합성 장애를 시작한 wall monotonic 시각에서 최초 0 Twist 수신까지 IMU·Wheel·EKF·clock·명령 단절은 약 0.35–0.40초, heartbeat는 1.00초, 합성 세션 재시작은 0.04초였다. 물리 정지 지연, 감속 및 정지 거리는 N/A다. rclpy 테스트 종료 중 일부 조건에서 Destroyable 경고가 발생했다. 이 경고와 원본 stdout/stderr를 보존했으며 각 목표 상태 및 속도 차단 assertion은 통과했다. 시험 중 실제 Collision Monitor 노드와 Isaac 구동기는 실행하지 않았다.
+
+세 Run의 명령, 설정 원본과 출력은 `experiments/move_to_fault/<run-id>/`에 보존했다. 최종 Run의 전체 명령을 재현하려면 위 격리 인터페이스 빌드 후 저장소 루트에서 `bash experiments/move_to_fault/run_20261212T171517882064Z_jeong-xps_move_to_fault_540ffe4b/commands.sh`를 실행한다.
