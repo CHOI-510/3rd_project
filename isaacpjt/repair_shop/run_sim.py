@@ -16,6 +16,7 @@ from isaacsim import SimulationApp
 
 parser = argparse.ArgumentParser(description='Run the Isaac repair shop scene')
 parser.add_argument('--headless', action='store_true', help='Run without opening the Isaac GUI')
+parser.add_argument('--robots', help='Comma-separated robot names from sim_config.yaml')
 args, kit_args = parser.parse_known_args()
 simulation_app = SimulationApp({
     'headless': args.headless,
@@ -35,7 +36,7 @@ import time  # noqa: E402
 from arm_link import ArmLink, ArmTask, q_mul, q_rot, set_world_pose, world_pose  # noqa: E402
 from arm_motion import ArmMotion  # noqa: E402
 from graphs import build_robot_graph  # noqa: E402
-from spawn import load_config, spawn_world  # noqa: E402
+from spawn import load_config, select_robots, spawn_world  # noqa: E402
 
 
 class RobotArm:
@@ -122,6 +123,10 @@ class RobotArm:
 
 def main():
     cfg = load_config()
+    try:
+        select_robots(cfg, args.robots)
+    except ValueError as exc:
+        parser.error(str(exc))
     world = spawn_world(cfg)                 # 환경 · 로봇 · 품목 (spawn_from_config: false 면 env_usd 만)
     equip_cfg = {}
     if cfg.get('equipment'):                 # 리프트 등 장비는 Play 전에 장면에 불러온다 (equipment_link · lift_setup)

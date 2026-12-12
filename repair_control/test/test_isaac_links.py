@@ -171,3 +171,23 @@ def test_equipment_duplicate_command_ids_are_ignored(fake_ros):
     fake_ros.send('dup-1 raise')
     assert link.take() == ('dup-1', 'raise', '')
     assert link.take() is None
+
+
+def test_non_spawning_scene_uses_only_valid_preplaced_robots(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(os.path.join(REPO, 'isaacpjt', 'repair_shop'))
+    from spawn import active_robot_configs
+
+    placed = {'name': 'robot1', 'prim': '/World/r1', 'tcp_prim': '/World/r1/tcp'}
+    clone = {'name': 'robot3', 'clone_from': 'robot1'}
+    preplaced_clone = {'name': 'robot2', 'clone_from': 'robot1', 'prim': '/World/r2',
+                      'tcp_prim': '/World/r2/tcp', 'graph': '/World/r2_graph'}
+    invalid = {'name': 'robot4', 'prim': '/World/r4', 'tcp_prim': '/World/r4/tcp'}
+    valid = {path for r in [placed, preplaced_clone] for key, path in r.items()
+             if key in ('prim', 'tcp_prim', 'graph')}
+    stage = types.SimpleNamespace(GetPrimAtPath=lambda p: types.SimpleNamespace(
+        IsActive=lambda: True) if p in valid else None)
+    assert active_robot_configs({'robots': [placed, clone, preplaced_clone, invalid]}, stage) == [
+        placed, preplaced_clone]
+    messages = capsys.readouterr().out
+    assert 'robot3' in messages and 'warning' in messages
+    assert 'robot4' in messages and "prim='/World/r4'" in messages

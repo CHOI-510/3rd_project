@@ -8,6 +8,47 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ISAAC_DIR="${ISAAC_DIR:-$HOME/isaacsim}"
 DOMAIN="${ROS_DOMAIN_ID:-136}"
 
+# Advisory lock held by the launcher and its children until this run ends.
+LOCK_FILE=/tmp/repair-isaac-gpu.lock
+if [ ! -e "$LOCK_FILE" ]; then
+    (umask 022 && set -o noclobber && : > "$LOCK_FILE") 2>/dev/null || :
+fi
+exec 9<"$LOCK_FILE" || { echo "[run_isaac] ERROR: 시작 잠금을 열 수 없습니다: $LOCK_FILE" >&2; exit 1; }
+if ! command -v flock >/dev/null; then
+    echo "[run_isaac] ERROR: flock을 찾을 수 없습니다" >&2
+    exit 1
+fi
+if ! processes=$(ps -eo pid=,comm=,args=); then
+    echo "[run_isaac] ERROR: Isaac/Kit 프로세스 목록을 확인할 수 없습니다" >&2
+    exit 1
+fi
+existing=$(printf '%s\n' "$processes" | awk '
+    $2 ~ /^kit(-app)?$/ ||
+    ($2 ~ /^python([0-9.]+)?$/ && ($0 ~ /\/kit\/python\/bin\/python|\/isaacsim\/|[[:space:]]isaacsim([[:space:]]|$)|[[:space:]\/]run_sim\.py([[:space:]]|$)/)) ||
+    ($2 ~ /^isaac-sim/ && $0 !~ /run_isaac\.sh/) { print }
+')
+if [ -n "$existing" ]; then
+    printf '[run_isaac] ERROR: 실행 중인 Isaac/Kit PID 및 명령어\n%s\n' "$existing" >&2
+    exit 1
+fi
+if ! flock -n 9; then
+    echo "[run_isaac] ERROR: 다른 실행이 잠금을 보유하고 있습니다: $LOCK_FILE" >&2
+    exit 1
+fi
+if gpu_memory=$(nvidia-smi --query-gpu=index,memory.total,memory.free --format=csv,noheader,nounits); then
+    printf '%s\n' "$gpu_memory" | awk -F, '
+        NF == 3 && $3 ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ {
+            printf "[run_isaac] GPU %d: 전체 %d MiB, 가용 %d MiB\n", $1, $2, $3
+            if ($3 < 8192)
+                print "[run_isaac] WARNING: 가용 8 GiB 미만 (이번 통합의 경험적 보호 기준)"
+            found = 1
+        }
+        END { if (!found) print "[run_isaac] WARNING: GPU 메모리 결과를 해석할 수 없습니다" }
+    '
+else
+    echo "[run_isaac] WARNING: nvidia-smi GPU 메모리 검사 실패" >&2
+fi
+
 unset PYTHONPATH AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH ROS_PACKAGE_PATH
 export LD_LIBRARY_PATH=$(echo "${LD_LIBRARY_PATH:-}" | tr ':' '\n' | grep -v -E "/opt/ros|3rd_project_ws" | paste -sd:)
 export ROS_DISTRO=jazzy
@@ -20,4 +61,4 @@ export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$BRIDGE_LIB"
 echo "[run_isaac] DOMAIN=$ROS_DOMAIN_ID  ISAAC=$ISAAC_DIR  REPO=$REPO_DIR"
 cd "$REPO_DIR"
 set -o pipefail                     # tee 를 거쳐도 Isaac 의 실패 코드가 그대로 나오게
-"$ISAAC_DIR/python.sh" isaacpjt/repair_shop/run_sim.py "$@" 2>&1 | tee /tmp/run_sim.log
+"$ISAAC_DIR/python.sh" isaacpjt/repair_shop/run_sim.py "$@" 2>&1 | tee "${ISAAC_LOG_PATH:-/tmp/run_sim.log}"
