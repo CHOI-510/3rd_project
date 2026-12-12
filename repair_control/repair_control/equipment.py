@@ -68,7 +68,23 @@ class EquipmentManager:
         self.bays = dict(bays or {})
         self.routes = dict(cfg.get('routes') or {})
         self.unknown = set()                 # 정지를 확인하지 못한 채 구역을 잡고 있는 장비
+        self.recovering = set()
         self._restore_locks()
+        if self.recovering and hasattr(node, 'create_timer'):
+            node.create_timer(0.5, self.recover_orphans)
+
+    def recover_orphans(self):
+        """Reconcile the old action server without reissuing the command or unlocking its route."""
+        with self.lock:
+            for eid in sorted(self.recovering):
+                equipment = self.items[eid]
+                probe = getattr(equipment.client, 'recover_orphan', None)
+                active = probe() if probe else None
+                if active is False:
+                    self.recovering.remove(eid)
+                    equipment.message = '이전 목표 종료 확인 · 장비 상태 확인 전 구역 잠금 유지'
+                elif active:
+                    equipment.message = '이전 목표 활성 · 정지 요청 중 (구역 잠금 유지)'
 
     def _restore_locks(self):
         db, res = getattr(self.node, 'db', None), getattr(self.node, 'reservations', None)
@@ -80,6 +96,11 @@ class EquipmentManager:
             self.unknown.add(eid)
             e = self.items.get(eid)
             if e is not None:
+                if getattr(getattr(self.node, 'mover', None), 'name', None) == 'rmf':
+                    self.recovering.add(eid)
+                    enable = getattr(e.client, 'enable_orphan_recovery', None)
+                    if enable:
+                        enable()
                 e.state, e.message = EquipmentState.FAILED, '관제 재시작 · 장비 정지 확인 필요 (구역 잠금 유지)'
                 if e.kind == 'lift':
                     e.position = 'unknown'
@@ -158,6 +179,8 @@ class EquipmentManager:
         with self.lock:
             if self.node.estop:          # 준비 확인하는 사이 비상정지가 눌렸을 수 있음 → 잠금 안에서 다시
                 return False, '비상정지 중'
+            if eid in self.recovering:
+                return False, f'{e.label}: 이전 목표 종료 확인 필요'
             if e.busy():
                 return False, f'{e.label}: 실행 중 ({e.command})'
             why = self._blocked(e, op, target)
@@ -333,7 +356,38 @@ class EquipmentClient:
         self._goal = None
         self._lock = threading.Lock()
         self._cancel_pending = False      # goal 수락 전에 들어온 stop · 비상정지 (핸들 받는 즉시 전달)
-        self._sending = False             # 명령 하나가 진행 중일 때만 정지를 기억 (끝난 뒤 온 정지가 다음 명령을 죽이지 않게)
+        self._sending = False             # 명령 하나가 진행 중일 때만 정지를 기억
+        self._node, self._cb = node, cb
+        self._cancel_service = None
+
+    def enable_orphan_recovery(self):
+        from action_msgs.msg import GoalStatusArray
+        from action_msgs.srv import CancelGoal
+        from rclpy.qos import DurabilityPolicy, QoSProfile
+
+        self._observed_active = None
+        self._cancel_at = 0.0
+        self._CancelGoal = CancelGoal
+        self._cancel_service = self._node.create_client(
+            CancelGoal, self.name + '/_action/cancel_goal', callback_group=self._cb)
+        self._node.create_subscription(
+            GoalStatusArray, self.name + '/_action/status', self._observe_status,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL), callback_group=self._cb)
+
+    def _observe_status(self, msg):
+        self._observed_active = any(goal.status in (1, 2, 3) for goal in msg.status_list)
+
+    def recover_orphan(self):
+        # With no persisted UUID, the dedicated equipment server is the cancellation scope.
+        # A cancel acknowledgement is not a terminal goal status.
+        if self._cancel_service is None or not self.ready() or not self._cancel_service.service_is_ready():
+            return None
+        active = self._observed_active
+        now = time.monotonic()
+        if active and now >= self._cancel_at:
+            self._cancel_service.call_async(self._CancelGoal.Request())
+            self._cancel_at = now + 2.0
+        return active
 
     def begin(self):
         """관제가 명령을 접수(BUSY)하는 순간 부른다."""

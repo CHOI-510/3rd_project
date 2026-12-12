@@ -186,7 +186,7 @@ class FakeEquipmentExecutor:
         self._finish(state, outcome, message, status)
 
     def _finish(self, state, outcome, message, rmf_status=''):
-        self.node.db.task_finished(
-            self.task, state, f'{outcome}; booking={self.booking}; rmf={rmf_status}; {message}')
-        self.task.step = outcome
-        self.task.state = getattr(TaskState, state)
+        if self.node.db.task_finished(
+                self.task, state, f'{outcome}; booking={self.booking}; rmf={rmf_status}; {message}'):
+            self.task.step = outcome
+            self.task.state = getattr(TaskState, state)

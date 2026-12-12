@@ -231,14 +231,19 @@ class RepairDB:
 
     @_record
     def task_assisting(self, task):
-        self._exec('UPDATE tasks SET state=?, assisting_at=? WHERE task_id=?', ('ASSISTING', time.time(), task.id))
+        self._exec('UPDATE tasks SET state=?, assisting_at=? WHERE task_id=? AND finished_at IS NULL', ('ASSISTING', time.time(), task.id))
 
     @_record
     def task_finished(self, task, state_name: str, note: str = ''):
         with self.transaction():
-            self._exec('UPDATE tasks SET state=?, finished_at=?, robots=?, note=? WHERE task_id=?',
-                       (state_name, time.time(), ','.join(task.robot_ids), note, task.id))
-            self._write_links(task.id, [], task.robot_ids)          # 회수 때 새로 배정된 로봇 추가
+            updated = self._exec(
+                'UPDATE tasks SET state=?, finished_at=?, robots=?, note=? WHERE task_id=? AND finished_at IS NULL',
+                (state_name, time.time(), ','.join(task.robot_ids), note, task.id))
+            if updated.rowcount:
+                self._write_links(task.id, [], task.robot_ids)
+                return True
+            return bool(self._all('SELECT 1 FROM tasks WHERE task_id=? AND state=? AND finished_at IS NOT NULL',
+                                  (task.id, state_name)))
 
     def abort_unfinished(self, note: str = '관제 재시작으로 중단') -> list:
         """지난 실행에서 끝나지 않은 채 남은 것을 닫는다 → 닫은 task_id 목록. 관제 시작 때 한 번.

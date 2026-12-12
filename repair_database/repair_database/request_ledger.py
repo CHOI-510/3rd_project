@@ -74,9 +74,14 @@ class RequestLedger:
     def release(self, key, final_status):
         """작업 종결 + 정지까지 확인(또는 전송 전 · 확정 거절). 이 뒤에만 다음 요청의 근거가 사라진다."""
         now = time.time()
-        self.db._exec("UPDATE rmf_requests SET phase='terminal', final_status=COALESCE(final_status,?), "
-                      "released_at=?, updated_at=? WHERE request_id=? AND released_at IS NULL",
-                      (final_status, now, now, key))
+        updated = self.db._exec(
+            "UPDATE rmf_requests SET phase='terminal', final_status=?, released_at=?, updated_at=? "
+            "WHERE request_id=? AND released_at IS NULL AND (final_status IS NULL OR final_status=?)",
+            (final_status, now, now, key, final_status))
+        if updated.rowcount:
+            return True
+        row = self.get(key)
+        return bool(row and row['released_at'] is not None and row['final_status'] == final_status)
 
     def by_booking(self, scope, booking_id):
         rows = self.db._all('SELECT * FROM rmf_requests WHERE scope=? AND booking_id=?', (scope, booking_id))
@@ -89,3 +94,9 @@ class RequestLedger:
     def unresolved(self, scope) -> list:
         return self.db._all('SELECT * FROM rmf_requests WHERE scope=? AND released_at IS NULL '
                             'ORDER BY created_at', (scope,))
+
+    def last_bookings(self, scope):
+        """Most recently submitted known Booking per robot, including open Bookings."""
+        rows = self.db._all('SELECT * FROM rmf_requests WHERE scope=? AND booking_id IS NOT NULL '
+                            'ORDER BY submitted_at, rowid', (scope,))
+        return {row['robot_id']: row for row in rows}

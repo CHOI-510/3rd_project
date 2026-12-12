@@ -18,6 +18,7 @@ import os
 import threading
 import time
 import uuid
+from threading import Lock
 
 from repair_common import names
 from repair_common.config_loader import location_xyyaw
@@ -135,6 +136,10 @@ class RmfIo:
     def action_active(self, rid) -> bool:
         return self._active.get(rid, False)
 
+    def motion_known(self, rid):
+        client = self._cancel.get(rid)
+        return rid in self._active and client is not None and client.service_is_ready()
+
     def pose(self, rid):
         """최신 pose (x, y, yaw) · 오래됐거나 없으면 None."""
         if rid in self._tf:
@@ -165,6 +170,9 @@ class RmfBackend:
         self.fleet, self.waypoints, self.timeout = 'repair', {}, 300.0
         self.ledger, self.scope = None, ''
         self._keys, self._orphans, self._lock_file = {}, set(), None
+        self._position_recovery = {}
+        self._position_lock = Lock()
+        self._orphan_lock = Lock()
         self._replays = {}                 # robot_id → 다시 실행된 booking
         source, use_ledger = 'amcl', True
         try:
@@ -191,6 +199,8 @@ class RmfBackend:
                 self.scope = f'{self.fleet}:{os.environ.get("ROS_DOMAIN_ID", "0")}'
                 self._restore()
                 self.io.on_replay = self._on_replay
+                if (self._position_recovery or self._orphans) and hasattr(node, 'create_timer'):
+                    node.create_timer(1.0, self.recover_startup)
         except Exception as error:         # RMF 메시지 없음 등 → 이동은 전부 거절 (fail-closed)
             self.io = None
             node.events.error(f'move_backend:=rmf 사용 불가: {error}')
@@ -206,13 +216,58 @@ class RmfBackend:
                 continue
             res.hold_transit(rid)
             res.try_acquire(row['destination'], rid)
+            if rid in self.node.robots:
+                self.node.robots[rid].location = ''
             self._unconfirmed[rid] = row['booking_id'] or Pending(row['wire_request_id'])
             self._keys[rid] = key
             self._orphans.add(rid)
             self.node.events.error(f'RMF 미종결 요청 {key} ({row["phase"]}) → {rid} 격리 · 취소 · 정지 확인 필요',
                                    robot_id=rid)
+        for rid, row in self.ledger.last_bookings(self.scope).items():
+            if (rid in self.node.robots and rid not in self._unconfirmed
+                    and row['released_at'] is not None and row['final_status'] == 'completed'):
+                self.node.robots[rid].location = ''
+                self._position_recovery[rid] = row
+                res.hold_transit(f'{rid}:position')
+                res.try_acquire(row['destination'], rid)
         if self._orphans:
             threading.Thread(target=self._cancel_orphans, daemon=True).start()
+
+    def recover_startup(self):
+        self.recover_positions()
+        with self._orphan_lock:
+            for rid in list(self._orphans):
+                robot = self.node.robots.get(rid)
+                booking = self._unconfirmed.get(rid)
+                if robot is not None and booking and self.io.status(str(booking)) in TERMINAL:
+                    self._confirm_stop(robot, booking, timeout=STILL_SEC + POLL)
+
+    def recover_positions(self):
+        """Released completion is a candidate; restore only with fresh, matching RMF and pose evidence."""
+        with self._position_lock:
+            for rid, row in list(self._position_recovery.items()):
+                booking = row['booking_id']
+                if self.io.status(booking) != 'completed':
+                    continue
+                pose = self._still(rid)
+                if pose is None or self.io.status(booking) != 'completed' or rid in self._replays:
+                    continue
+                if self._restore_arrival(self.node.robots[rid], row['destination'], pose):
+                    self.node.reservations.end_transit(f'{rid}:position')
+                    del self._position_recovery[rid]
+
+    def _restore_arrival(self, robot, destination, pose):
+        x, y, _ = location_xyyaw(self.node.locs, destination)
+        if not math.dist(pose[:2], (x, y)) <= ARRIVE_TOL_M:
+            return False
+        if not self.node.reservations.try_acquire(destination, robot.id):
+            return False
+        robot.x, robot.y = pose[:2]
+        if len(pose) > 2:
+            robot.yaw = pose[2]
+        robot.location = destination
+        self.node.reservations.release_all(robot.id, keep=destination)
+        return True
 
     def _on_replay(self, booking):
         row = self.ledger.by_booking(self.scope, booking)
@@ -233,7 +288,7 @@ class RmfBackend:
                 pose = self._still(robot.id)
                 if pose is not None:
                     robot.x, robot.y = pose[:2]
-                    self.node.reservations.transit.discard(f'{robot.id}:replay')
+                    self.node.reservations.end_transit(f'{robot.id}:replay')
                     self._replays.pop(robot.id, None)
                     return True
             time.sleep(POLL)
@@ -254,8 +309,10 @@ class RmfBackend:
         """취소만 보낸다 (해제 판단은 _confirm_stop). 직접 태스크의 booking id 는 요청 id 와 같다."""
         task_id = self._unconfirmed.get(rid)
         if task_id:
-            self.io.send({'type': 'cancel_task_request', 'task_id': str(task_id)})
-            self.io.cancel_motion(rid)
+            if self.io.status(str(task_id)) != 'completed':
+                self.io.send({'type': 'cancel_task_request', 'task_id': str(task_id)})
+            if self.io.action_active(rid) or self.io.status(str(task_id)) != 'completed':
+                self.io.cancel_motion(rid)
 
     def _claim(self, robot, loc, payload):
         """(보낼 payload, 요청 id). 원장이 없으면 (payload, None)."""
@@ -282,15 +339,20 @@ class RmfBackend:
         except Exception as error:
             self.node.events.error(f'RMF 요청 원장 갱신 실패: {error}', robot_id=rid)
 
-    def _settle(self, rid, status):
-        self._record(rid, 'release', status)
-        self._keys.pop(rid, None)
-        self._orphans.discard(rid)
-
     def go(self, robot, loc, check=lambda: None) -> bool:
         if self.io is None:
             self.node.events.error(f'RMF 사용 불가 → {loc} 이동 거절', robot_id=robot.id)
             return False
+        if robot.id in self._position_recovery:
+            self.recover_positions()
+            if robot.id in self._position_recovery:
+                return self._refuse(robot, '이전 완료 위치와 RMF 상태 대조 필요')
+        # Reconcile the old move before acquiring a new destination.
+        if robot.id in self._unconfirmed:
+            check()
+            with self._orphan_lock:
+                if robot.id in self._unconfirmed and not self._confirm_stop(robot, self._unconfirmed[robot.id]):
+                    return self._refuse(robot, '이전 이동의 정지가 확인되지 않음')
         return reservation_go(self.node, robot, loc, check, drive=lambda dest: self._drive(robot, dest, check))
 
     def _refuse(self, robot, why) -> bool:
@@ -304,8 +366,6 @@ class RmfBackend:
             return False
         if not getattr(robot, 'arm_safe', True):
             return self._refuse(robot, '팔 상태 확인 필요')
-        if rid in self._unconfirmed and not self._confirm_stop(robot, self._unconfirmed[rid]):
-            return self._refuse(robot, '이전 이동의 정지가 확인되지 않음')
         for other in list(self._replays):     # 어느 로봇의 재실행이든 정지 확인 전에는 보류 (동시 이동 1대)
             if not self._confirm_replay(self.node.robots[other]):
                 return self._refuse(robot, f'{other} 의 재실행 작업 정지가 확인되지 않음')
@@ -360,6 +420,9 @@ class RmfBackend:
                 if status in TERMINAL:
                     if status == 'completed' and self._arrived(robot, loc):
                         done = True
+                        if not self._release(rid, 'completed', task_id):
+                            self._unconfirmed[rid] = Pending(request) if request else task_id
+                            return False
                         robot.location = loc
                         return True
                     self.node.events.error(f'RMF 작업 {task_id} {status} · 도착 확인 안 됨', robot_id=rid)
@@ -368,16 +431,16 @@ class RmfBackend:
             return False
         finally:
             robot.target = ''
-            if done:
-                res.transit.discard(rid)
-                self._settle(rid, final)
-            elif task_id is not None:
+            if done and final != 'completed':
+                if not self._release(rid, final):
+                    self._unconfirmed[rid] = None
+            elif not done and task_id is not None:
                 io.send({'type': 'cancel_task_request', 'task_id': task_id})
                 io.cancel_motion(rid)
                 if not self._confirm_stop(robot, task_id):
                     self._unconfirmed[rid] = task_id
                     self.node.events.error('정지 미확인 · 예약과 장비 인터락 유지', robot_id=rid)
-            elif rid not in self._unconfirmed:
+            elif not done and rid not in self._unconfirmed:
                 self._unconfirmed[rid] = Pending(request) if request else None
 
     def _wait(self, probe, seconds):
@@ -392,6 +455,8 @@ class RmfBackend:
     def _still(self, rid):
         """STILL_SEC 동안 실행 중 goal 이 없고 최신 pose(yaw 포함) · odom 속도가 정지면 그 위치, 아니면 None."""
         moving = getattr(self.io, 'moving', lambda _rid: False)
+        if not getattr(self.io, 'motion_known', lambda _rid: True)(rid):
+            return None
         start = self.io.pose(rid)
         end = time.monotonic() + STILL_SEC
         while start is not None and time.monotonic() < end:
@@ -414,12 +479,26 @@ class RmfBackend:
             time.sleep(POLL)
         return False
 
-    def _release(self, rid):
-        self.node.reservations.transit.discard(rid)
+    def _release(self, rid, outcome='stopped', booking=None):
+        key = self._keys.get(rid)
+        if key is not None:
+            try:
+                if booking is not None:
+                    row = self.ledger.get(key)
+                    if not row or row['booking_id'] != booking:
+                        return False
+                if not self.ledger.release(key, outcome):
+                    return False
+            except Exception as error:
+                self.node.events.error(f'RMF 요청 원장 해제 실패: {error}', robot_id=rid)
+                return False
+        self.node.reservations.end_transit(rid)
         self._unconfirmed.pop(rid, None)
-        self._settle(rid, 'stopped')
+        self._keys.pop(rid, None)
+        self._orphans.discard(rid)
+        return True
 
-    def _confirm_stop(self, robot, task_id) -> bool:
+    def _confirm_stop(self, robot, task_id, timeout=None) -> bool:
         """RMF 작업 종결 + move_to 종결 + pose 정지. task_id 를 모르면 (응답 유실) 확인 불가."""
         if task_id is None:
             return False
@@ -433,22 +512,34 @@ class RmfBackend:
             if not reply.get('success'):        # 늦게 온 거절: 작업은 안 생겼다 → 정지만 확인
                 if self._still(robot.id) is None:
                     return False
-                self._release(robot.id)
-                return True
+                return self._release(robot.id)
             task_id = reply['state']['booking']['id']
+            pending = self._unconfirmed.get(robot.id)
             self._unconfirmed[robot.id] = task_id
             self._record(robot.id, 'acknowledge', reply)
-            self.io.send({'type': 'cancel_task_request', 'task_id': task_id})
-            self.io.cancel_motion(robot.id)
+            key = self._keys.get(robot.id)
+            if key is not None and self.ledger.get(key)['booking_id'] != task_id:
+                self._unconfirmed[robot.id] = pending
+                return False
+            if robot.id not in self._orphans:
+                self._cancel_orphan(robot.id)
         if robot.id in self._orphans:
             self._cancel_orphan(robot.id)
-        end = time.monotonic() + STOP_CONFIRM_SEC
+        end = time.monotonic() + (STOP_CONFIRM_SEC if timeout is None else timeout)
         while time.monotonic() < end:
-            if self.io.status(task_id) in TERMINAL:
+            status = self.io.status(task_id)
+            if status in TERMINAL:
                 pose = self._still(robot.id)
-                if pose is not None:
+                if pose is not None and self.io.status(task_id) == status:
                     robot.x, robot.y = pose[:2]
-                    self._release(robot.id)
-                    return True
+                    key = self._keys.get(robot.id)
+                    if status == 'completed' and key is not None:
+                        row = self.ledger.get(key)
+                        if not row or row['booking_id'] != task_id:
+                            return False
+                        if not self._restore_arrival(robot, row['destination'], pose):
+                            return False
+                        return self._release(robot.id, 'completed', task_id)
+                    return self._release(robot.id, booking=task_id)
             time.sleep(POLL)
         return False
