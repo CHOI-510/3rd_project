@@ -10,6 +10,7 @@
   events        알림 로그 (재시도 · 대기 · 비상정지 · 실패 …)
   equipment_log 장비 명령 이력 (리프트 · 지게차 · 차량 · 결과 · 소요시간)
   rmf_requests  move_backend:=rmf 의 요청 원장 (request_ledger.py · 재시작 뒤 격리 근거)
+  equipment_locks 장비가 잠근 동선 구역 (구동 전에 저장 · 정지를 아는 결과에서만 삭제 · 재시작 때 복원)
 
 쓰기 규칙
   - 연결 하나를 RLock 으로 감싼다 (관제는 멀티스레드 · check_same_thread=False · WAL · busy_timeout).
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS rmf_requests (
     wire_request_id TEXT NOT NULL UNIQUE, robot_id TEXT NOT NULL, destination TEXT NOT NULL,
     created_at REAL NOT NULL, submitted_at REAL, updated_at REAL NOT NULL, phase TEXT NOT NULL,
     booking_id TEXT, final_status TEXT, response_json TEXT, error TEXT, released_at REAL, task_id TEXT);
+CREATE TABLE IF NOT EXISTS equipment_locks (
+    equipment_id TEXT NOT NULL, zone TEXT NOT NULL, locked_at REAL, PRIMARY KEY (equipment_id, zone));
 CREATE INDEX IF NOT EXISTS idx_tasks_seq ON tasks(seq);
 CREATE INDEX IF NOT EXISTS idx_tasks_open ON tasks(finished_at);
 CREATE INDEX IF NOT EXISTS idx_steps_task ON task_steps(task_id);
@@ -328,6 +331,19 @@ class RepairDB:
         """result: SUCCESS | FAILED | STOPPED"""
         self._exec('INSERT INTO equipment_log (equipment_id, operation, target, result, message, started_at, ended_at) '
                    'VALUES (?,?,?,?,?,?,?)', (equipment_id, operation, target, result, message, started_at, ended_at))
+
+    def save_equipment_locks(self, equipment_id, zones):
+        """구동 '전' 기록. 실패하면 예외 → 관제가 명령을 거절한다."""
+        with self.transaction():
+            for zone in zones:
+                self._exec('INSERT OR IGNORE INTO equipment_locks VALUES (?,?,?)', (equipment_id, zone, time.time()))
+
+    @_record
+    def clear_equipment_locks(self, equipment_id):
+        self._exec('DELETE FROM equipment_locks WHERE equipment_id=?', (equipment_id,))
+
+    def equipment_locks(self) -> list:
+        return self._all('SELECT equipment_id, zone FROM equipment_locks ORDER BY equipment_id, zone')
 
     def equipment_stats(self):
         """장비 · 명령별 횟수 · 성공 · 평균 소요 (성공만)."""

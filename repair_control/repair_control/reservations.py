@@ -129,6 +129,13 @@ class Reservations:
                 self.zone_owner[z] = holder
             return True, ''
 
+    def hold_zones(self, zones, holder: str):
+        """관제 재시작 뒤 장비 정지를 모르는 구역 · 조건 없이 다시 잠근다."""
+        with self._lock:
+            for z in zones:
+                if z in self.zones:
+                    self.zone_owner[z] = holder
+
     def unlock_zones(self, holder: str):
         with self._lock:
             for z in [k for k, v in self.zone_owner.items() if v == holder]:
