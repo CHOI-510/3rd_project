@@ -1,0 +1,57 @@
+# PR #30 주행 안정화 인수인계
+
+## 브랜치 / 기반
+
+- 작업 브랜치: `fix/pr30-navigation-stabilization`
+- 분기 기반: `origin/feat-27-dual-navigation` @ `556c36b`
+- `git fetch origin` 완료. 다만 GitHub API 연결 오류로 PR #30의 실제 head/ref를 조회하지 못했다. PR #30과 이 기반 커밋의 동일성은 미확인이다.
+- 원격에는 push하지 않았다. P0 변경만 로컬 커밋했다.
+
+## P0 결과
+
+- 다섯 wait가 목적지와 같은 좌표였던 문제를 수정했다. 목적지 중심에서 1.74–2.77m 떨어진 임시 후보를 사용한다.
+- lift_1/2 park를 각 트레이에서 2.36–2.68m 떨어지도록 옮겼다. 같은 lift의 park 간 중심 거리는 2.6m/3.5m다.
+- 좌표는 `shop.yaml`의 맵 원점/해상도와 점유 이미지로 검토했다. 후보 지점의 회전 1.2m×1.0m footprint를 0.025m 간격으로 검사했으며, 9개 pose 각각 1,927개 표본에서 점유/미지/맵 밖이 0이었다. 이는 정적 래스터 검사이며 현장 좌표, 전체 경로, 동적 충돌 안전성을 증명하지 않는다. 새 좌표는 모두 임시다.
+- config 검사에서 모든 장소 중심 간격 1.2m 이상, wait-목적지 간격 1.5m 이상, park-트레이 간격 1.2m 이상, wait 중심이 장비 잠금 사각형 밖인지 검사한다. 중심 거리 검사는 동적 충돌 검증이 아니다.
+- `pc_a_integration.launch.py`에서 `encounter_yield`와 `encounter_safety_verified`를 false로 바꿨다. 양보 coordinator는 정확히 2대로 제한되어 있으며 4대에서는 활성화하지 않는다.
+- RMF 예약/양보 취소 및 경로 복귀의 물리 연동은 GPU 환경에서 확인하지 않았다.
+
+## 실험 및 검증
+
+- `run_20261212T140543940627Z_jeong-xps_issue_022_nav_handoff_2bdc1355`: 변경 전 실패 증거. `stock`과 `stock_wait`가 0m로 동일함을 확인. 104 passed, 1 failed.
+- `run_20261212T140721736838Z_jeong-xps_issue_022_nav_handoff_3035d656`: 변경 후 `./test.sh` 105 passed. Navigation 전체 수집은 설치된 ROS에 `geometry_msgs` Python 모듈이 없어 중단됨.
+- `run_20261212T140757445412Z_jeong-xps_issue_022_nav_handoff_8b4d02e5`: localhost 전용 DDS, domain 177로 `./test.sh --smoke` 시도. 단위 105 passed, smoke는 미빌드 overlay에서 `repair_control` 패키지를 찾지 못해 실패.
+- `run_20261212T140843436160Z_jeong-xps_issue_022_nav_handoff_85732811`: ROS Jazzy를 source해도 `geometry_msgs`가 설치되어 있지 않아 navigation 전체 테스트 수집 불가.
+- `run_20261212T140930544534Z_jeong-xps_issue_022_nav_handoff_d6c7d11e`: `./test.sh` 105 passed, encounter geometry 6 passed.
+- `run_20261212T141123316913Z_jeong-xps_issue_022_nav_handoff_1ce5128b`: wait/park 9개, 각 1,927개 footprint 표본에서 occupied/unknown/out-of-map 모두 0. 정적 점유 지도 검사이며 물리 안전 증거는 아니다.
+- `run_20261212T141423333904Z_jeong-xps_issue_022_nav_handoff_a631e8da`: lift_1 wait 후보 430/1,927 표본이 occupied로 실패. 실패 설정과 로그 보존.
+- `run_20261212T141513767563Z_jeong-xps_issue_022_nav_handoff_6b252f83`: wait 후보 수정 후 정적 footprint map 검사 통과.
+- `run_20261212T141528430681Z_jeong-xps_issue_022_nav_handoff_9c098218`: 최종 `./test.sh` 106 passed, encounter geometry 6 passed, footprint 검사 통과.
+- Run 폴더는 `experiments/issue_022_nav_handoff/`에 보존했다. 모든 Run은 CPU/mock/static이며 Isaac Sim/실물 물리 시험이 아니다.
+
+## GPU_VALIDATION_PENDING
+
+GPU PC에서 아래 순서로 확인한다. DDS 팀 파일을 수정하지 말고 기존 독립 domain/localhost 격리를 유지한다.
+
+```bash
+ROS_DOMAIN_ID=138 isaacpjt/repair_shop/run_isaac.sh --headless --robots robot1,robot2 --physics-lidar
+ROS_DOMAIN_ID=138 ros2 launch repair_bringup pc_a_integration.launch.py fake_manip:=true
+ROS_DOMAIN_ID=138 ros2 launch repair_bringup pc_a.launch.py robots:=robot1,robot2 fake_manip:=true encounter_yield:=true encounter_safety_verified:=true
+```
+
+1. 두 로봇 서로 다른 목적지 동시 주행 및 동일 목적지 예약/대기, 예약 해제 뒤 후속 이동.
+2. 교차 경로에서 양보 기능은 `encounter_yield:=true encounter_safety_verified:=true`를 명시적으로 줘서 별도 시험한다. 이 설정은 안전 승인 표식이며 이번 작업에서 검증 완료가 아니다. 장애물/scan 단절 정지, 취소·재개, 경로 이탈, MoveTo 완료 통보를 확인한다.
+3. 종료 오차, 벽시계 소요시간, 최소 로봇 간 거리, 장애물 clearance를 단위와 샘플링 방법을 기록해 측정한다.
+4. 새 wait/park 후보의 경로 접근성과 회전 footprint를 맵/장면에서 검토하고 필요하면 실제 담당자가 좌표를 확정한다.
+
+현재 GPU 노트북에서 Isaac Sim을 실행하지 않았다. 로봇 footprint 안전, 정차오차, 센서 단절 정지, 실제 양보의 안전성은 미검증이다.
+
+## 후속 범위
+
+- P1 IMU, wheel_states, wheel odometry, sensor EKF 및 비교 도구: 미착수.
+- P2 4대 구성 확장 및 GPU 시험 수집 자동화: 미착수. 자동 양보 4대 확장은 제외.
+- 다음 작업자는 이 브랜치의 P0 커밋을 기준으로 별도 `feat-sensor-odom` 브랜치를 만든다.
+
+## 우현님께 전달
+
+PR #30 기반 주행 안정화 변경을 별도 브랜치에 커밋했습니다. wait/park 임시 좌표와 거리 회귀 검사를 추가했고, 안전 검증 전 자동 양보 기본 활성화를 껐습니다. CPU 단위 테스트는 통과했으며 실제 이동·양보 안전은 GPU 확인이 필요합니다.

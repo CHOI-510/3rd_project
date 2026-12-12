@@ -1,4 +1,4 @@
-"""Run the two-robot automatic yield configuration for integration testing."""
+"""Run two-robot Nav2 integration with experimental local yield disabled by default."""
 
 from pathlib import Path
 
@@ -15,8 +15,9 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(str(pc_a)),
             launch_arguments={
                 'robots': 'robot1,robot2',
-                'encounter_yield': 'true',
-                'encounter_safety_verified': 'true',
+                # PR #30 local yield is two-robot only and has not passed GPU safety validation.
+                'encounter_yield': 'false',
+                'encounter_safety_verified': 'false',
             }.items(),
         ),
     ])
