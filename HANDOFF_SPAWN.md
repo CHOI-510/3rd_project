@@ -82,3 +82,9 @@ export ROS_DOMAIN_ID=158 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export PYTHONPATH="$PWD/repair_common:$PWD/isaacpjt/repair_shop:$PWD/repair_navigation:${PYTHONPATH:-}"
 bash experiments/four_robot_bringup/run_20261212T164732158190Z_jeong-xps_four_robot_bringup_be58c291/commands.sh
 ```
+
+### 센서 모듈 공개 후 확인
+
+센서 담당 커밋 `abf4584`의 실제 생성자와 step/reset/close 시그니처가 Bringup 호출과 일치한다. 별도 임시 디렉터리에 해당 커밋의 모듈과 테스트를 추출했다. 첫 실행 `run_20261212T165023763585Z_jeong-xps_four_robot_bringup_8bc1a667`은 테스트용 PYTHONPATH에서 ROS 경로가 빠져 수집 오류가 발생했다. Jazzy setup을 적용하고 PYTHONPATH를 보존한 `run_20261212T165033913065Z_jeong-xps_four_robot_bringup_80bf19b9`에서 6개가 통과했다. 이 검사는 모듈 CPU 단위 테스트이며 Kit 및 ROS 주행 동작은 GPU_VALIDATION_PENDING이다. 센서 커밋은 통합 담당자가 포함해야 한다.
+
+원본 증거는 jeong-xps의 로컬 `/tmp/repair-spawn-sensor-verify/four_robot_bringup/`에 있으며 위 순서대로 202315 B, 249857 B이다. 해당 호스트에서 각 run의 commands.sh, metadata.json 및 logs/stdout-stderr.log를 열 수 있다. 공동 저장소 증거에는 명령, 메타데이터, 원본 출력 및 요약을 보존했다.
