@@ -70,6 +70,11 @@ class Reservations:
             return dict(self.owner)
 
     # ── 구역 잠금 (장비)
+    def hold_transit(self, robot_id: str):
+        """관제 재시작 뒤 끝났는지 모르는 RMF 이동 · 조건 없이 동선 구역 잠금을 막는다."""
+        with self._lock:
+            self.transit.add(robot_id)
+
     def start_transit(self, robot_id: str) -> bool:
         """경로를 모르는 이동 시작 등록 · 로봇 동선 구역이 하나라도 잠겨 있으면 False (lock_zones 와 같은 lock)."""
         with self._lock:
