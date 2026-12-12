@@ -61,3 +61,96 @@ Launch YAML 전달을 파라미터 서비스에서 확인한 후 합성 입력�
 `experiments/sensor_input/run_20261212T170034364812Z_jeong-xps_sensor_input_36ae4354/commands.sh`의
 명령을 실행해 재현한다. 자세한 샘플과 결과는 같은 경로의
 `report.md`, `measurements.csv`, `figures/`에 있다.
+
+## 후속 작업 · 기구학 진단 및 복구
+
+### 실제 USD에서 확정한 기하
+
+저장 장면의 root layer에는 sublayer가 없다. 바퀴 `visuals`는 같은 레이어의
+`/Flattened_Prototype_29`, `_15`, `_45`, `_6`을 FL/FR/RL/RR 순으로
+참조한다. 각 휠의 instance proxy visual mesh 정점 최대 반경은 **0.0762 m**,
+`/World/robot1/Rollers/<joint>_00..11/Collider`의 convex hull 입력 mesh
+정점 최대 반경은 **0.0759 m**다. 휠 로컬 좌표계에서 +Y 회전축을 기준으로
+`max(sqrt(x² + z²)) × metersPerUnit`을 계산했다. 관절 원점, 회전축, 중심 간
+거리와 roller 방향은 위의 저장 USD 조사와 일치한다.
+
+`cmd_vel → [vx, vy, wz] → Wheel0..3 DotProduct → WheelSpeeds → Actuation`
+배선을 확인했다. `A`의 각 행은 해당 `inputs:b`이며 단위는
+`[(rad/s)/(m/s), (rad/s)/(m/s), (rad/s)/(rad/s)]`이다.
+구동은 `q̇ = A·[vx,vy,wz]`, Wheel Odometry는 `A`의 pseudoinverse를
+사용한다. 배선과 행 순서는 확인했지만 authored `inputs:b`가 비어 있어
+실제 행 값, rank, 구동 부호, 유효 구름 반경은 **USD_PARAMETER_UNCONFIRMED**다.
+기하 반경을 운영 설정에 넣지 않았다.
+
+### GPU 현장 진단
+
+저장 장면 정적 검사 명령은 다음과 같다. `--config <candidate.yaml>`를
+붙이면 후보 YAML의 이름, 행렬 모양, 유한값, rank를 검사하고 구동 행을
+조회할 수 있는 경우 순서를 맞춰 비교한다.
+
+```bash
+PYTHONPATH="$PWD/repair_navigation:/tmp/repair-sensor-usd" python3 \
+  isaacpjt/repair_shop/tools/inspect_navigation_usd.py \
+  isaacpjt/repair_shop/assets/environment_setting_robot1_nav_05.usd
+```
+
+GPU PC의 Isaac Script Editor에서 Play 후 주행 명령을 잠근 상태로 실행한다.
+경로는 GPU PC checkout으로 바꾼다. 로봇마다 실제 graph 경로를 전달한다.
+
+```python
+import json
+import sys
+import omni.usd
+
+repo = "/absolute/repair_project"
+sys.path[:0] = [repo + "/isaacpjt/repair_shop/tools", repo + "/repair_navigation"]
+from inspect_navigation_usd import inspect
+
+result = inspect(omni.usd.get_context().get_stage(), "/World/Robot1ROS2", runtime=True)
+print(json.dumps(result, indent=2, allow_nan=False))
+```
+
+진단은 read-only이며 운영 YAML을 쓰지 않는다. 런타임 DotProduct 값과
+position/velocity를 읽는 경로는 **IMPLEMENTED**, 저장 USD 검사는
+**STATIC_CHECKED**다. 후보가 나오면 먼저 정지, 전후·횡 이동, CW/CCW와 복합
+이동 순으로 실제 관절 부호와 GT를 비교한다. 반경은 시각/충돌 mesh 수치와
+구분해 바닥 접촉에서 검증한다. GPU 수치와 실측 rate/latency는 null이다.
+
+### 비교 도구
+
+같은 clock epoch의 GT, wheel odom, EKF, AMCL을 수집한다. Codex 2 현재
+계약의 GT는 `/robotN/odom`이며 별도 비교 토픽을 사용하면 아래 옵션을 바꾼다.
+출력은 공통 header 시간에서 첫 공통 pose를 일치시킨 상대 추적 오차다.
+AMCL의 절대 지도 정확도는 별도 측정이 필요하다. 주기는 header 간격으로,
+수신 age는 콜백에서 읽은 sim time과 stamp의 차이로 집계한다. 시퀀스가
+없어 누락 개수는 계산하지 않으며 최대 gap과 유효 수신 개수를 기록한다.
+
+```bash
+PYTHONPATH="$PWD/repair_navigation" python3 -m repair_navigation.tools.odom_compare \
+  --namespace robot1 --ground-truth-topic /robot1/odom --duration 60 \
+  --output /tmp/robot1_odom_comparison.csv --plot /tmp/robot1_odom_comparison.png
+```
+
+Codex 2는 [연결 계약](docs/SENSOR_INPUT_CONTRACT.md)의 readiness와 reset
+절차를 통합한다. Codex 3은 `experiments/sensor_recovery/`의 실제 Jazzy
+합성 결과를 참조한다. GPU에서 4대 EKF/TF edge와 GT 토픽 분리, AMCL 리셋,
+관제·Nav2 연동을 검증한다. 관련 Launch와 run_sim.py는 변경하지 않았다.
+
+### 후속 검증 및 커밋
+
+[실험 비교](experiments/sensor_recovery/comparison_report.md)의 최종 Run은
+`run_20261212T171518583776Z_jeong-xps_sensor_recovery_3255194f`다.
+동일 디렉터리의 `commands.sh`로 재현한다. Python 52개, 실제 ROS 4개
+Wheel Odometry namespace, 합성 twist 32건, 이상 샘플 9건 차단이 통과했다.
+EKF는 단일 namespace에서 실제 Empty reset 호출 뒤 프로세스 재시작 없이
+복귀했다. Launch 종료 중 일부 프로세스는 SIGTERM으로 종료됐다.
+GPU 실측 수치는 null이며 4대 EKF/TF, GT live 비교, IMU 물리 초기화·재생성은
+NOT TESTED다.
+
+후속 수정 파일과 소스 커밋은 다음과 같다.
+
+- `5956d1d` — `isaacpjt/repair_shop/tools/inspect_navigation_usd.py`
+- `4d32d18` — `sensor_input.py`, `test_sensor_input.py`, `check_sensor_ekf.py`,
+  `check_wheel_recovery.py`, `wheel_odometry.py`, `wheel_kinematics.yaml`
+- `3e2ee87` — `repair_navigation/repair_navigation/tools/odom_compare.py`,
+  `repair_navigation/test/test_odom_compare.py`

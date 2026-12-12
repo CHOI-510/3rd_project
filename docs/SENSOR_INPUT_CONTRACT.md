@@ -69,8 +69,38 @@ Codex 2는 Kit에서 `isaacsim.sensors.physics` 확장을 활성화하고
 사용 가능한 경우 projected joint effort를 발행한다. 속도는 관절 위치의
 랩어라운드 차분을 거치지 않는다.
 
-Clock rewind에서 센서와 Wheel Odometry는 재기준화한다. Jazzy 3.8.4
-합성 실행에서는 `reset_on_time_jump: true`만 적용한 EKF가 낮아진
-timestamp로 복귀하는 데 실패했다. 운영 reset/리스폰은 주행을 차단한
-상태에서 해당 로봇 EKF를 재기동하고, AMCL/Nav2도 새 epoch 및 localization을
-확인한 후 주행을 다시 허용한다. 센서의 `close()`는 physics를 멈춘 뒤 호출한다.
+Clock rewind 처리와 복구 순서는 아래에 있다. 센서의 `close()`는 physics를
+멈춘 뒤 호출한다.
+
+## Jazzy clock rewind 처리
+
+Jazzy robot_localization 3.8.4에서 `reset_on_time_jump`를 유지한다.
+합성 시험에서 자동 복귀가 이루어지지 않았고, 같은 EKF 프로세스의
+`/<robot>/reset` (`std_srvs/srv/Empty`) 호출 뒤 새 epoch의 출력과 TF가
+복구되었다. Codex 2에 요청할 연결 순서다.
+
+1. 주행 허용을 내리고 활성 이동을 취소·정지한다. 이전 epoch의 센서 발행을
+   멈추고 구독 큐의 이전 샘플이 처리되도록 한다. 이전 GT 비교 수집도 종료한다.
+2. world 및 센서 상태를 reset하고 새 `/clock`이 각 노드에 도달했는지
+   확인한다. Wheel Odometry는 ROS clock jump에서 pose, stamp와 position
+   baseline을 재설정한다. `SensorInput.reset()`은 로봇의 새 물리 핸들을
+   다음 읽기에서 다시 가져온다.
+3. 새 입력을 허용하기 전에 `ros2 service call /robotN/reset std_srvs/srv/Empty '{}'`
+   응답을 기다린다. 서비스가 없거나 새 epoch의 EKF/TF가 나오지 않으면 해당
+   로봇 EKF를 재기동한다. 서비스 호출은 합성 ROS에서 확인했고 현장 타이밍과
+   이전 큐 차단은 GPU 검증이 필요하다.
+4. 실제 스폰 위치로 AMCL 초기 위치를 다시 설정하고 새 map→odom을 확인한다.
+   TF buffer와 Nav2 lifecycle은 ROS time에 맞춰 재확인하고 필요하면 재기동한다.
+   양 센서, EKF, TF와 drive_mode 세션의 readiness가 모두 새 epoch에서
+   유효할 때만 주행을 재허용한다.
+
+센서 어댑터는 IMU/encoder가 실패하면 해당 스트림에서 메시지를 송신하지
+않는다. `drive_mode` 프로세스 heartbeat가 센서 샘플을 대체할 수 없다.
+Wheel Odometry는 이상 JointState를 거절하고 적분 기준을 끊는다. 중복/역행
+샘플은 ROS clock epoch를 바꾸지 않는다. 합성 시각에서는 활성 clock보다
+`max_dt` 이상 벗어난 샘플도 거절한다. 기본 YAML의 `max_dt=0.35 s`는
+bringup 기본 freshness와 일치한다. 긴 단절 또는 입력 오류 뒤 첫 신뢰 가능한
+속도를 발행하되 pose 적분은 다음 연속 샘플에서 재개한다. Position만 있는
+경우 복구 첫 샘플은 기준으로만 사용한다. 동일 epoch에서 로봇을 재생성하면
+기존 세션을 중지하고 센서 객체를 교체하며, Wheel Odometry 및 EKF/AMCL
+상태도 새 물리 엔티티에 맞춰 초기화한다.
