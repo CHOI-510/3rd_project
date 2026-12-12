@@ -28,7 +28,7 @@ from .allocator import Allocator
 from .battery_model import BatteryModel
 from .clients import DetectClient, RobotHandle
 from .equipment import EquipmentClient, EquipmentManager
-from repair_database.db import RepairDB, default_path
+from repair_database.db import default_path, open_db
 from .events import EventLog
 from .inventory import Inventory
 from .move_backend import make_backend
@@ -60,8 +60,12 @@ class ControlNode(Node):
         self.lock = threading.RLock()
         self.estop = False
 
-        self.db = RepairDB(self.declare_parameter('db_path', default_path()).value)
+        self._db_error_told = False
+        self.db, db_warning = open_db(self.declare_parameter('db_path', default_path()).value,
+                                      on_error=self._on_db_error)
         self.events = EventLog(self.get_logger(), self.db)
+        if db_warning:
+            self.events.error(db_warning)
         orphans = self.db.abort_unfinished()            # 지난 실행에서 끝나지 않은 작업 → 취소로 닫음
         if orphans:
             self.events.warn(f'관제 재시작 · 미완료 작업 {len(orphans)}건 취소 처리 ({", ".join(orphans)}) · '
@@ -102,6 +106,13 @@ class ControlNode(Node):
         self.events.info(f'관제 시작 · 로봇 {len(self.robots)}대({",".join(self.robots)}) · 장비 {len(self.equipment.items)}대 · '
                          f'이동 {self.mover.name} · DB {self.db.path}')
 
+    def _on_db_error(self, msg):
+        """기록 쓰기 실패 (DB 가 던지지 않고 여기로 알린다). 로그는 매번, 알림 창에는 처음 한 번."""
+        self.get_logger().error(msg)
+        if not self._db_error_told and getattr(self, 'events', None) is not None:
+            self._db_error_told = True
+            self.events.error(f'{msg} · 이후 기록이 빠질 수 있음 (관제 · 로봇 동작은 계속)')
+
     # ── 작업 지시
     @safe
     def on_work_request(self, req, res):
@@ -118,9 +129,11 @@ class ControlNode(Node):
                 self.events.warn(f'작업 거절: {err}')
                 return res
             task = self.tasks.create(items, workplace, robots)
-            self.db.task_created(task, task.seq)
-            for item in items:
-                self.inventory.take(item)
+            try:                                     # 작업 등록 + 재고 차감 = 한 트랜잭션 (반쪽 기록 없음)
+                self.inventory.take_all(items, persist=lambda c: self.db.task_created(task, task.seq, stock=c))
+            except Exception:
+                self.tasks.discard(task.id)
+                raise                                # @safe 가 '관제 내부 오류' 로 거절 응답
             for r in robots:
                 r.task_id = task.id
         ScenarioRunner(self, task, robots).start()
@@ -244,7 +257,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        node.db.close()
+        ex.shutdown(timeout_sec=2.0)                 # 서비스 콜백을 먼저 멈추고
+        node.db.close()                              # WAL 을 합치고 닫는다 (남은 작업 스레드의 기록은 무시됨)
         node.destroy_node()
         rclpy.try_shutdown()
 

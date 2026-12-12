@@ -125,22 +125,42 @@ class Reservations:
 
 
 def go(node, robot, loc: str, check=lambda: None) -> bool:
-    """예약 → (필요하면 wait 지점에서 대기) → 이동. check() 는 취소 시 예외를 던지는 용도."""
+    """예약 → (필요하면 wait 지점에서 대기) → 이동. check() 는 취소 시 예외를 던지는 용도.
+    막혀서 기다린 구간은 DB waits 에 한 건으로 남긴다 (어디서 · 누구 때문에 · 몇 초).
+    holder 는 점유 로봇 id 또는 '장비 이동 중 · 구역' (구역 잠금). 막히지 않은 이동은 남기지 않는다."""
     res = node.reservations
+    db = getattr(node, 'db', None)
     wait = node.locs['locations'][loc].get('wait')
     parks = {p for w in node.locs.get('workplaces', {}).values() for p in w.get('park', [])}
     told = False
-    while True:
-        check()
-        if res.try_acquire(loc, robot.id):
-            res.release_all(robot.id, keep=loc)
-            return robot.move_to(loc)
-        if wait and robot.location != wait and robot.location not in parks and res.try_acquire(wait, robot.id):
-            res.release_all(robot.id, keep=wait)
-            if not robot.move_to(wait):
-                return False
-        robot.state = RobotState.WAITING
-        if not told:
-            node.events.info(f'{loc} 사용 중 ({res.blocker(loc)}) → 대기', robot_id=robot.id, task_id=robot.task_id)
-            told = True
-        time.sleep(WAIT_POLL)
+    wait_id = None
+    outcome = 'failed'
+    try:
+        while True:
+            try:
+                check()
+            except Exception:
+                outcome = 'canceled'
+                raise
+            if res.try_acquire(loc, robot.id):
+                outcome = 'acquired'
+                if wait_id is not None:
+                    db.wait_ended(wait_id, outcome)       # 이동 시간은 대기에 넣지 않는다
+                    wait_id = None
+                res.release_all(robot.id, keep=loc)
+                return robot.move_to(loc)
+            holder = res.blocker(loc)
+            if db is not None and wait_id is None and not told:
+                wait_id = db.wait_started(robot.task_id, robot.id, loc, holder or '')   # 실패하면 None
+            if wait and robot.location != wait and robot.location not in parks and res.try_acquire(wait, robot.id):
+                res.release_all(robot.id, keep=wait)
+                if not robot.move_to(wait):
+                    return False
+            robot.state = RobotState.WAITING
+            if not told:
+                node.events.info(f'{loc} 사용 중 ({holder}) → 대기', robot_id=robot.id, task_id=robot.task_id)
+                told = True
+            time.sleep(WAIT_POLL)
+    finally:
+        if wait_id is not None:
+            db.wait_ended(wait_id, outcome)

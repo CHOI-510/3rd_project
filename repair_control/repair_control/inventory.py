@@ -33,6 +33,21 @@ class Inventory:
             if item in self.items:
                 self._set(item, self.items[item]['count'] - n)
 
+    def take_all(self, items, persist=None) -> dict:
+        """여러 품목을 한 번에 출고. persist(바뀔 수량 dict) 가 성공해야 메모리에 반영한다 → 바뀐 수량.
+        persist 가 예외를 던지면 재고는 그대로 (DB 와 메모리가 어긋나지 않게). on_change 는 부르지 않는다
+        (persist 가 저장을 맡는다)."""
+        with self._lock:
+            counts = {}
+            for item, n in Counter(items).items():
+                if item in self.items:
+                    counts[item] = self.items[item]['count'] - n
+            if persist:
+                persist(counts)                        # 실패하면 여기서 예외 → 아래 반영 안 함
+            for item, c in counts.items():
+                self.items[item]['count'] = c
+            return counts
+
     def put(self, item, n=1):
         with self._lock:
             if item in self.items:
