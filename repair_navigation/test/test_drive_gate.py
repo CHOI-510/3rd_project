@@ -161,3 +161,31 @@ def test_imu_loss_with_live_clock_wheels_and_ekf(rig):
         gate.tick()
     with pytest.raises(RuntimeError, match='imu missing'):
         gate.require_healthy()
+
+
+def test_collision_monitor_silence_stops_last_forwarded_nonzero(rig):
+    gate, clock, _, _ = rig(False)
+    gate.receive_mode(String(data='ground_truth:startup'))
+    assert gate.begin()
+    command = Twist()
+    command.linear.x = 0.25
+    gate.command(command)
+    gate.publisher.publish.assert_called_with(command)
+    clock.wall += 0.4
+    gate.tick()
+    gate.publisher.publish.assert_called_with(Twist())
+    gate.command(command)
+    gate.publisher.publish.assert_called_with(Twist())
+    with pytest.raises(RuntimeError, match='command stream expired'):
+        gate.require_healthy()
+
+
+def test_fresh_relay_does_not_forward_old_sensor_goal(rig):
+    gate, _, feed, _ = rig()
+    gate.receive_mode(String(data='sensor:startup'))
+    feed()
+    old_command = Twist()
+    old_command.linear.x = 0.25
+    gate.publisher.reset_mock()
+    gate.command(old_command)
+    gate.publisher.publish.assert_not_called()

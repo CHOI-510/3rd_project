@@ -14,6 +14,10 @@ from std_msgs.msg import String
 from tf2_ros import TransformException
 
 
+# Initial wall-time limit for loss of the Collision Monitor output stream.
+MONITORED_COMMAND_TIMEOUT_SEC = 0.35
+
+
 def vector(value):
     return value.x, value.y, value.z
 
@@ -48,6 +52,7 @@ class DriveGate:
         self.active = False
         self.fault = None
         self.last_reason = None
+        self.last_motion_command = None
         self.publisher = node.create_publisher(Twist, 'cmd_vel', 1)
         node.create_subscription(Twist, 'cmd_vel_monitored', self.command, 1)
         node.create_subscription(String, 'drive_mode', self.receive_mode, 1)
@@ -158,12 +163,16 @@ class DriveGate:
         return None
 
     def _trip(self, reason):
+        self.last_motion_command = None
         if self.active and self.fault is None:
             self.fault = reason
         self.publisher.publish(Twist())
 
     def _check(self):
         reason = self._reason()
+        if (not reason and self.last_motion_command is not None
+                and time.monotonic() - self.last_motion_command > MONITORED_COMMAND_TIMEOUT_SEC):
+            reason = 'Collision Monitor command stream expired'
         if reason != self.last_reason:
             if reason:
                 self.node.get_logger().warning(f'Drive blocked: {reason}')
@@ -192,15 +201,18 @@ class DriveGate:
         with self.lock:
             self.active = False
             self.fault = None
+            self.last_motion_command = None
             self.publisher.publish(Twist())
 
     def command(self, msg):
         with self.lock:
             if self._check() or (self.sensor and not self.active):
                 return
-            if not all(map(math.isfinite, (*vector(msg.linear), *vector(msg.angular)))):
+            motion = (*vector(msg.linear), *vector(msg.angular))
+            if not all(map(math.isfinite, motion)):
                 self._trip('invalid velocity command')
                 return
+            self.last_motion_command = time.monotonic() if any(motion) else None
             self.publisher.publish(msg)
 
     def tick(self):
