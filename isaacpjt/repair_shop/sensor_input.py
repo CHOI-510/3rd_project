@@ -6,6 +6,8 @@ from sensor_msgs.msg import Imu, JointState
 
 
 def _stamp(seconds):
+    if not math.isfinite(seconds) or not 0 < seconds < 2**31:
+        raise ValueError("sensor timestamp outside ROS Time range")
     nanos = round(seconds * 1_000_000_000)
     sec, nanosec = divmod(nanos, 1_000_000_000)
     if nanos <= 0 or sec >= 2**31:

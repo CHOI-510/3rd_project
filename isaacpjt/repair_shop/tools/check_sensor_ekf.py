@@ -18,6 +18,7 @@ from rcl_interfaces.srv import GetParameters
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState
 from tf2_msgs.msg import TFMessage
+from std_srvs.srv import Empty
 
 
 def main():
@@ -77,11 +78,11 @@ def main():
 
         wait_for_ekf(10)
 
-        def feed(epoch):
-            for step in range(1, 81):
+        def feed(epoch, rates=(1., 3., 1., 3.), count=80):
+            for step in range(1, count + 1):
                 stamp = Time(sec=epoch + step // 30, nanosec=(step % 30) * 1_000_000_000 // 30)
                 clock.publish(Clock(clock=stamp))
-                joint = JointState(name=names, velocity=[1., 3., 1., 3.])
+                joint = JointState(name=names, velocity=rates)
                 joint.header.stamp = stamp
                 wheels.publish(joint)
                 gyro = Imu()
@@ -104,12 +105,27 @@ def main():
         assert abs(samples[-1].twist.twist.angular.z - 0.2) < 0.04
         assert any(t.header.frame_id == "odom" and t.child_frame_id == "base_link"
                    for message in transforms for t in message.transforms)
-        processes[1].terminate()
-        processes[1].wait(timeout=5)
-        feed(1)
-        assert wheel_samples[-1].header.stamp.sec < 4
-        processes[1] = subprocess.Popen(ekf_command)
-        wait_for_ekf(4)
+        if "--reset-service" in sys.argv:
+            feed(1, count=40)
+            assert wheel_samples[-1].header.stamp.sec < 4
+            print(f"automatic rewind EKF stamp={samples[-1].header.stamp.sec}", flush=True)
+            reset_services = [name for name, types in node.get_service_names_and_types()
+                              if name.startswith(namespace + "/") and name.endswith("/reset")
+                              and "std_srvs/srv/Empty" in types]
+            assert len(reset_services) == 1, node.get_service_names_and_types()
+            reset = node.create_client(Empty, reset_services[0])
+            assert reset.wait_for_service(timeout_sec=3.)
+            response = reset.call_async(Empty.Request())
+            rclpy.spin_until_future_complete(node, response, timeout_sec=3.)
+            assert response.done() and response.result() is not None
+            print(f"called {reset_services[0]}", flush=True)
+        else:
+            processes[1].terminate()
+            processes[1].wait(timeout=5)
+            feed(1)
+            assert wheel_samples[-1].header.stamp.sec < 4
+            processes[1] = subprocess.Popen(ekf_command)
+            wait_for_ekf(4)
         feed(4)
         assert 4 <= samples[-1].header.stamp.sec < 7
         assert abs(samples[-1].twist.twist.linear.x - 0.2) < 0.03

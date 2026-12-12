@@ -74,3 +74,15 @@ def test_sample_validity_disconnect_and_reset():
     sensor.step(0.1)
     assert sensor.imu_publisher.publish.call_count == 2
     assert sensor.wheel_publisher.publish.call_count == 2
+
+
+@pytest.mark.parametrize("variances", [(0., 1., 1.), (1., float("inf"), 1.), (1., 1.)])
+def test_reject_invalid_imu_covariance(variances):
+    with pytest.raises(ValueError):
+        _covariance(variances)
+
+
+@pytest.mark.parametrize("seconds", [0., float("nan"), float("inf"), 1e300])
+def test_reject_invalid_sensor_timestamp(seconds):
+    with pytest.raises(ValueError):
+        _wheel_message(seconds, NAMES, [0.] * 4, [0.] * 4, None)
