@@ -76,8 +76,11 @@ class Reservations:
             self.transit.add(robot_id)
 
     def start_transit(self, robot_id: str) -> bool:
-        """경로를 모르는 이동 시작 등록 · 로봇 동선 구역이 하나라도 잠겨 있으면 False (lock_zones 와 같은 lock)."""
+        """경로를 모르는 이동 시작 등록 · 로봇 동선 구역이 하나라도 잠겨 있으면 False (lock_zones 와 같은 lock).
+        다른 로봇이 RMF 이동 중이거나 정지 미확인이어도 False: 교통 협상이 검증되기 전까지 동시 이동은 1대."""
         with self._lock:
+            if self.transit - {robot_id}:
+                return False
             if any(self.zones[z].get('places') or self.zones[z].get('rect') for z in self.zone_owner):
                 return False
             self.transit.add(robot_id)

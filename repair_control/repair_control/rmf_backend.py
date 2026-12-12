@@ -261,7 +261,7 @@ class RmfBackend:
             if self.node.estop:
                 return False
             if not told:
-                self.node.events.info(f'잠긴 구역 있음 → {loc} RMF 요청 보류', robot_id=rid, task_id=robot.task_id)
+                self.node.events.info(f'잠긴 구역 또는 다른 로봇의 RMF 이동 → {loc} RMF 요청 보류', robot_id=rid, task_id=robot.task_id)
                 told = True
             robot.state = RobotState.WAITING
             time.sleep(POLL)

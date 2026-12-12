@@ -145,3 +145,13 @@ def test_fsm_backend_leaves_the_ledger_alone(tmp_path):
     node = FakeNode(db=db)
     node.mover = make_backend('fsm', node)
     assert node.mover.go(node.robots['robot1'], 'stock') and not node.reservations.transit
+
+
+def test_only_one_robot_is_in_rmf_transit_at_a_time(tmp_path):
+    seed(tmp_path / 'r.db', 'submitting')            # robot1 의 정지 미확인
+    node, _, io = control(tmp_path / 'r.db', outcome='underway', replies=False)
+    assert not node.reservations.start_transit('robot2')
+    assert node.reservations.transit == {'robot1'}
+    node.reservations.transit.clear()
+    assert node.reservations.start_transit('robot2') and node.reservations.start_transit('robot2')
+    assert not node.reservations.start_transit('robot1')
