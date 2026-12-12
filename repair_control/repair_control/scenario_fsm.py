@@ -18,6 +18,7 @@ import time
 from repair_interfaces.msg import RobotState, TaskState
 
 MAX_PICK_RETRY = 2
+PICK_RETRY_SEC = 2.0      # 재시도 전 기다림 (1회차 · 2회차는 2배) · 관제 파라미터 pick_retry_sec
 POLL = 0.2
 STATE_NAME = {TaskState.SUCCESS: 'SUCCESS', TaskState.FAILED: 'FAILED', TaskState.CANCELED: 'CANCELED'}
 
@@ -247,18 +248,37 @@ class ScenarioRunner:
         raise Aborted(f'알 수 없는 단계 {k}')
 
     def _detect_pick(self, robot, item) -> bool:
+        """인식 → 집기. 실패하면 잠깐 기다렸다가 '다시 인식부터' (물체가 밀렸을 수 있으므로 이전 좌표 재사용 안 함).
+        기다리는 동안에도 취소 · 비상정지를 바로 받는다."""
+        base = float(getattr(self.node, 'pick_retry_sec', PICK_RETRY_SEC))
+        why = ''
         for attempt in range(1 + MAX_PICK_RETRY):
             if self.node.estop or self.task.cancel_event.is_set():
                 return False
             if attempt:
-                self.log.warn(f'{item} 재시도 {attempt}/{MAX_PICK_RETRY}', robot_id=robot.id, task_id=self.task.id)
+                delay = base * attempt
+                self.log.warn(f'{item} {why} → {delay:.1f}s 뒤 재인식 · 재시도 {attempt}/{MAX_PICK_RETRY}',
+                              robot_id=robot.id, task_id=self.task.id)
+                robot.state = RobotState.DETECTING
+                if self._pause(delay):
+                    return False
             robot.state = RobotState.DETECTING
             pose = self.node.detector.detect(robot.id, item)
             if pose is None:
+                why = '인식 실패'
                 continue
             if robot.pick(item, pose):
                 return True
+            why = '집기 실패'
         return False
+
+    def _pause(self, sec) -> bool:
+        """sec 동안 기다림 · 그 사이 취소 · 비상정지면 True."""
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if self.node.estop or self.task.cancel_event.wait(min(POLL, max(0.0, end - time.monotonic()))):
+                return True
+        return self.node.estop or self.task.cancel_event.is_set()
 
 
 class SummonRunner:

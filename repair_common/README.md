@@ -9,7 +9,8 @@
 | `inventory.yaml` | DB 초기값. 품목 수량·위치·최소치. 운영 수량은 SQLite에 저장 |
 | `equipment.yaml` | 관제 · GUI · 웹 · 장비 서버. 리프트 1 · 2 · 지게차 · 차량(car_1 · car_2) · 명령과 대상 · 차량 시작 위치 · 건물 밖 주차 자리 |
 
-`locations.yaml` 추가 항목: `workplaces.*.park` (작업장 옆 대기 칸) · `workplaces.*.lift` (정비구역 리프트) · `scenario.after_deliver` (stay · return) · `scenario.require_vehicle`.
+`locations.yaml` 추가 항목: `workplaces.*.park` (작업장 옆 대기 칸) · `workplaces.*.lift` (정비구역 리프트) · `scenario.after_deliver` (stay · return) · `scenario.require_vehicle` · `zones` (차량 · 지게차 동선 구역: `rect` · `places` · `label` · **rect 는 임시값**).
+`equipment.yaml` 추가 항목: `routes` (명령이 잠그는 구역 · 차량은 리프트별 · 지게차는 전부). `test_config.py` 가 구역 이름 · 장소 · 충전소/wait 지점이 동선 밖인지 검사한다.
 
 기본 경로는 설치된 `share/repair_common/config`다. `REPAIR_CONFIG_DIR`로 소스나 시험용 설정을 지정할 수 있다. fake와 real에서 동일한 ID를 사용한다. 장비 계약은 [장비 문서](../docs/EQUIPMENT.md).
 

@@ -62,6 +62,11 @@ class ControlNode(Node):
 
         self.db = RepairDB(self.declare_parameter('db_path', default_path()).value)
         self.events = EventLog(self.get_logger(), self.db)
+        orphans = self.db.abort_unfinished()            # 지난 실행에서 끝나지 않은 작업 → 취소로 닫음
+        if orphans:
+            self.events.warn(f'관제 재시작 · 미완료 작업 {len(orphans)}건 취소 처리 ({", ".join(orphans)}) · '
+                             '트레이 · 로봇 위치 · 재고를 확인하세요')
+        self.pick_retry_sec = float(self.declare_parameter('pick_retry_sec', 2.0).value)
 
         self.locs = load_locations()
         robots_cfg = load_robots()
@@ -77,7 +82,7 @@ class ControlNode(Node):
         self.allocator = Allocator(robots_cfg['battery']['assign_min'])
         self.battery = BatteryModel(robots_cfg['battery'])
         self.inventory = Inventory(self.db.load_inventory(load_inventory()), on_change=self.db.save_inventory)
-        self.reservations = Reservations()
+        self.reservations = Reservations(self.locs.get('zones'))
         for r in self.robots.values():
             self.reservations.try_acquire(r.home, r.id)
         self.mover = make_backend(self.declare_parameter('move_backend', 'reservations').value, self)

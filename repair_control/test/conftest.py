@@ -29,7 +29,7 @@ def _install_stubs():
         return m
 
     class RobotState(Msg):
-        CHARGING, MOVING, DETECTING, PICKING, PLACING, WAITING, BLOCKED, FAILED, ESTOP = range(9)
+        CHARGING, MOVING, DETECTING, PICKING, PLACING, WAITING, BLOCKED, FAILED, ESTOP, YIELDING, OFFLINE = range(11)
 
     class TaskState(Msg):
         PREPARING, WORKING, ASSISTING, SUCCESS, FAILED, ALLOCATING, CANCELED = range(7)

@@ -81,6 +81,8 @@ class RobotHandle:
         m = RobotState()
         m.robot_id = self.id
         m.state = self.state
+        if self.state != RobotState.ESTOP and not self.online():
+            m.state = RobotState.OFFLINE                 # 표시만 · 내부 state 는 그대로 (다시 뜨면 원래 상태로 보임)
         m.battery = float(self.battery)
         m.x, m.y, m.yaw = float(self.x), float(self.y), float(self.yaw)
         m.location = self.location

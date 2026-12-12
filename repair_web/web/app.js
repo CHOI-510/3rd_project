@@ -8,7 +8,8 @@
 const DEMO = new URLSearchParams(location.search).has('demo');
 const ROBOT_STATE = [
   ['충전 대기', '#1e8a4c'], ['이동', '#1f5fbf'], ['인식', '#5b3aa6'], ['집기', '#1f5fbf'], ['놓기', '#1f5fbf'],
-  ['대기', '#b7791f'], ['막힘', '#b7791f'], ['실패', '#c8362f'], ['비상정지', '#c8362f']];
+  ['대기', '#b7791f'], ['막힘', '#b7791f'], ['실패', '#c8362f'], ['비상정지', '#c8362f'],
+  ['양보 중', '#b7791f'], ['연결 없음', '#5b6b82']];
 const TASK_STATE = [
   ['접수', '#5b6b82', '#eef2f7'], ['진행 중', '#1a54a8', '#e6effc'], ['정비 중', '#8a5a00', '#fff0c2'],
   ['완료', '#1e6b3f', '#e4f5ea'], ['실패', '#a3312a', '#fde8e6'], ['로봇 배정 대기', '#8a5a00', '#fff0c2'],
@@ -16,7 +17,7 @@ const TASK_STATE = [
 const PROG = ['접수', '운반', '정비 중', '회수 배정', '회수', '완료'];
 const EQUIP_STATE = [['대기', '#1e8a4c'], ['동작 중', '#1f5fbf'], ['실패', '#c8362f'], ['연결 없음', '#5b6b82']];
 const OP_LABEL = { raise: '올리기', lower: '내리기', goto: '부르기', pick: '꺼내기', place: '내려놓기', home: '복귀', enter: '입고', exit: '출고' };
-const BAY_STATE = [['차 없음', '#5b6b82'], ['차 있음', '#1e8a4c'], ['정비 중', '#8a5a00'], ['입출고 중', '#1f5fbf']];
+const BAY_STATE = [['공실', '#5b6b82'], ['만실 · 대기', '#1e8a4c'], ['만실 · 정비 중', '#8a5a00'], ['입출고 중', '#1f5fbf']];
 const POS_LABEL = { lowered: '내려감', raised: '올라감', moving: '움직이는 중', unknown: '확인 필요',
   tire_rack: '타이어 랙', handoff: '전달 구역', forklift_home: '지게차 대기',
   parking_1: '주차 1', parking_2: '주차 2', lift_1: '정비구역 1', lift_2: '정비구역 2' };
@@ -28,6 +29,10 @@ const $ = (id) => document.getElementById(id);
 const hms = (d) => [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+function popup(msg) {                                // 거절된 장비 명령 (로봇이 동선에 있음 등) · 확인 눌러야 닫힘
+  $('popMsg').textContent = msg;
+  $('pop').classList.add('show');
+}
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._h); toast._h = setTimeout(() => t.classList.remove('show'), 3000);
@@ -49,7 +54,7 @@ function call(key, req) {
   const [name, type] = SRV[key];
   new ROSLIB.Service({ ros, name, serviceType: type }).callService(
     new ROSLIB.ServiceRequest(req),
-    (res) => toast(res.message || (res.success ? '완료' : '응답')),
+    (res) => (key === 'equip' && res.accepted === false ? popup : toast)(res.message || (res.success ? '완료' : '응답')),
     (err) => toast(`오류: ${err}`));
 }
 
@@ -153,6 +158,27 @@ function buildEquip() {
     call('equip', { equipment_id: b.dataset.eq, operation: b.dataset.op, target: b.dataset.need === '1' && s ? s.value : '' });
   };
 }
+// 차량 · 지게차가 움직이는 동안 상단 경고 띠 (사람 · 로봇 모두 동선에서 비켜야 함)
+function moveBanner(list) {
+  const eq = cfg.equipment || {}, routes = cfg.routes || {}, zones = (cfg.locations || {}).zones || {};
+  const zl = (ids) => (ids || []).map((z) => (zones[z] || {}).label || z).join(' · ');
+  const out = [];
+  for (const e of list || []) {
+    if (e.state !== 1) continue;                                   // BUSY 만
+    const c = eq[e.equipment_id] || {}, name = c.label || e.equipment_id;
+    const [op, target] = (e.command || '').split(' ');
+    if (c.kind === 'vehicle' && (op === 'enter' || op === 'exit')) {
+      const lift = op === 'enter' ? target : e.position;
+      const where = (eq[lift] || {}).label || lift;
+      const area = zl((routes.vehicle || {})[lift]);
+      out.push(`🚗 ${name} ${where} ${op === 'enter' ? '입고' : '출고'} 중 — ${area || '차량 동선'} 접근 금지`);
+    } else if (c.kind === 'forklift') {
+      const what = OP_LABEL[op] || op || '이동';
+      out.push(`🚜 ${name} ${what}${target ? `(${target})` : ''} 중 — ${zl(routes.forklift) || '지게차 구역'} 접근 금지`);
+    }
+  }
+  return out;
+}
 function renderEquip(list) {
   for (const e of list || []) {
     const [txt, col] = EQUIP_STATE[e.state] || [e.state, '#5b6b82'];
@@ -215,12 +241,15 @@ function render() {
   const s = status; if (!s) return;
   const robots = s.robots || [], tasks = s.tasks || [], inv = s.inventory || [];
   const active = tasks.filter((t) => t.state < 3 || t.state === 5);
-  $('cRobots').innerHTML = `가동 로봇 <b>${robots.filter((r) => r.state !== 7 && r.state !== 8).length}</b> / ${robots.length}`;
+  $('cRobots').innerHTML = `가동 로봇 <b>${robots.filter((r) => ![7, 8, 10].includes(r.state)).length}</b> / ${robots.length}`;
   $('cTasks').innerHTML = `진행 작업 <b>${active.length}</b>`;
   const low = inv.filter((i) => i.count <= i.min_count);
   $('cStock').hidden = !low.length; $('cStock').textContent = `재고 경고 ${low.length}`;
   $('estop').classList.toggle('on', !!s.estop); $('estop').textContent = s.estop ? '비상정지 해제' : '비상정지';
   $('estopBanner').style.display = s.estop ? 'block' : 'none';
+  const moving = moveBanner(s.equipment);
+  $('moveBanner').innerHTML = moving.map((t) => `<div>${esc(t)}</div>`).join('');
+  $('moveBanner').style.display = moving.length ? 'block' : 'none';
 
   // 로봇
   $('robotList').innerHTML = robots.map((r) => {
@@ -312,6 +341,7 @@ const DEMO_CFG = {
     },
     workplaces: { lift_1: { tray: 'lift_1_tray', lift: 'lift_1' }, lift_2: { tray: 'lift_2_tray', lift: 'lift_2' } },
     scenario: { after_deliver: 'stay', require_vehicle: false },
+    zones: { vehicle_entrance: { label: '차량 출입구' }, lane_lift_1: { label: '정비구역 1 진입로' }, lane_lift_2: { label: '정비구역 2 진입로' }, forklift_area: { label: '지게차 구역' } },
     items: { part_A: { name: '부품A', pick_from: 'stock' }, driver: { name: '드라이버', pick_from: 'tool_rack' }, waste: { name: '폐부품', pick_from: 'workplace' } },
   },
   equipment: {
@@ -321,6 +351,7 @@ const DEMO_CFG = {
     car_1: { label: '차량 1', kind: 'vehicle', ops: { enter: ['lift_1', 'lift_2'], exit: ['parking_1', 'parking_2'] } },
     car_2: { label: '차량 2', kind: 'vehicle', ops: { enter: ['lift_1', 'lift_2'], exit: ['parking_1', 'parking_2'] } },
   },
+  routes: { vehicle: { lift_1: ['vehicle_entrance', 'lane_lift_1'], lift_2: ['vehicle_entrance', 'lane_lift_2'] }, forklift: ['forklift_area'] },
 };
 function demoLoop() {
   setConn(true);
@@ -349,10 +380,10 @@ function demoLoop() {
       { equipment_id: 'lift_2', state: 0, position: 'lowered', holding: false, command: '', phase: '', message: '' },
       { equipment_id: 'forklift', state: 0, position: 'handoff', holding: true, command: 'goto handoff', phase: '', message: '' },
       { equipment_id: 'car_1', state: 0, position: 'lift_1', holding: false, command: 'enter lift_1', phase: '', message: '' },
-      { equipment_id: 'car_2', state: 0, position: 'parking_1', holding: false, command: '', phase: '', message: '' }],
+      { equipment_id: 'car_2', state: 1, position: 'parking_1', holding: false, command: 'enter lift_2', phase: 'RUNNING', message: '' }],
     bays: [
       { workplace: 'lift_1', state: 2, lift_id: 'lift_1', lift_position: 'moving', vehicle_id: 'car_1', task_id: 'T003' },
-      { workplace: 'lift_2', state: 0, lift_id: 'lift_2', lift_position: 'lowered', vehicle_id: '', task_id: '' }],
+      { workplace: 'lift_2', state: 3, lift_id: 'lift_2', lift_position: 'lowered', vehicle_id: 'car_2', task_id: '' }],
   };
   render();
 }

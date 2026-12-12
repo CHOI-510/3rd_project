@@ -46,7 +46,8 @@ def _setup(context):
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(src, out)
     cfg = {'locations': load_locations(), 'robots': load_robots()['robots'], 'ws_port': int(ws_port),
-           'equipment': load_equipment().get('equipment') or {}}
+           'equipment': load_equipment().get('equipment') or {},
+           'routes': load_equipment().get('routes') or {}}
     with open(os.path.join(out, 'config.json'), 'w', encoding='utf-8') as f:
         json.dump(cfg, f, ensure_ascii=False)
 

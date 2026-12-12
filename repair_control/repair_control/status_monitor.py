@@ -31,7 +31,12 @@ class StatusMonitor:
 
     def _tick(self):
         n = self.node
-        n.battery.update(n.robots.values(), self.period)
+        for r, kind in n.battery.update(n.robots.values(), self.period) or []:
+            if kind == 'low':
+                n.events.warn(f'배터리 {r.battery:.0f}% · 자동 배정 기준({n.battery.assign_min:.0f}%) 미만 · '
+                              '지금 작업 끝나면 충전소에서 충전', robot_id=r.id)
+            else:
+                n.events.info(f'배터리 {r.battery:.0f}% · 다시 자동 배정 가능', robot_id=r.id)
         msg = SystemStatus()
         msg.stamp = n.get_clock().now().to_msg()
         msg.estop = n.estop
@@ -65,6 +70,9 @@ class StatusMonitor:
     def _locations(self):
         occupied = {}
         occupied.update(self.node.reservations.snapshot())       # 예약 = 점유 (가는 중 포함)
+        blocked = getattr(self.node.reservations, 'blocked_places', dict)
+        for p, eq in blocked().items():                          # 장비 동선으로 잠긴 장소 → 장비 id
+            occupied.setdefault(p, eq)
         for r in self.node.robots.values():
             if r.state == RobotState.FAILED and r.location:
                 occupied[r.location] = r.id                      # 고장 로봇 자리는 표시 유지

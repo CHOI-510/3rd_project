@@ -89,6 +89,7 @@ class FakeNode:
         self.locs = load_locations()
         rc = load_robots()
         self.estop = False
+        self.pick_retry_sec = 0.01                     # 테스트는 재시도 간격을 짧게
         self.lock = threading.RLock()
         self.robots = {k: FakeRobot(self, k, v, fail.get(k, ()), move_time) for k, v in rc['robots'].items()}
         self.tasks = TaskManager(self.locs, start_seq=db.next_task_seq() if db else 1)
