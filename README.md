@@ -143,6 +143,7 @@ ros2 launch repair_bringup pc_b.launch.py move_backend:=rmf rmf_waypoints:=charg
 - `rmf`: 관제가 목적지 예약(장비 인터락)을 잡은 뒤에만 RMF 태스크를 보낸다. 도착 또는 정지가 확인되기 전에는 예약을 풀지 않고, 그동안 로봇 동선 구역은 잠글 수 없다
 - fleet adapter 는 기존 `/robotN/move_to` 를 그대로 부른다 → 주행 코드 변경 없음
 - **검증 범위(PARTIAL)**: Fake robot1 · 합성 그래프(charge_A ↔ test_goal)의 소환 · 복귀 · 비상정지만. 작업 전체 사이클, 다중 로봇, 실제 정비소 그래프, Isaac · 실주행은 미검증
-- 위치 소스: 기본 `rmf_pose_source:=amcl`(Fake). 실 AMCL 은 정지 중 pose 를 안 내므로 `rmf_pose_source:=tf`(TF + sim time freshness) · Isaac 에서는 위치 · stale 판정만 관측 (이동 없음)
+- 위치 소스: 기본 `rmf_pose_source:=amcl`(Fake). 실 AMCL 은 정지 중 pose 를 안 내므로 `rmf_pose_source:=tf`(TF + sim time freshness · `/robotN/odometry/filtered` 최신성 · 정지 판정에 odom 속도 결합) · Isaac 에서는 위치 · stale 판정만 관측 (이동 없음, odom 조건은 Fake 만)
+- 응답이 없던 RMF 요청은 다음 이동 때 늦은 응답을 확인해 취소 · 정지 확인 후에만 해제한다. 응답이 끝내 없으면 계속 격리
 - 한계: RMF 경로를 관제가 알 수 없어 동선 구역이 하나라도 잠기면 새 RMF 이동을 보류한다. sim clock 을 reset 하면 Nav2 재시작이 필요하다
 

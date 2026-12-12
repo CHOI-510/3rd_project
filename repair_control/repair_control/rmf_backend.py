@@ -22,6 +22,7 @@ from .reservations import go as reservation_go
 TERMINAL = ('completed', 'failed', 'canceled', 'killed')
 ARRIVE_TOL_M = 0.2
 STILL_TOL_M = 0.02
+STILL_TOL_RAD = 0.05
 STILL_SEC = 1.0
 POSE_FRESH_SEC = 1.5
 RESPONSE_SEC = 5.0
@@ -55,7 +56,7 @@ class RmfIo:
             node.create_subscription(GoalStatusArray, move + '/_action/status',
                                      lambda m, r=rid: self._on_status(r, m), latched, callback_group=node.cb)
             if pose_source == 'tf':                 # 실 AMCL 은 정지 중 pose 를 안 낸다 → TF + freshness
-                self._tf[rid] = tf_pose.attach(node, rid, node.cb)
+                self._tf[rid] = tf_pose.attach(node, rid, node.cb, require_odom=True)
             else:                                   # Fake: TF 없이 amcl_pose 를 주기 발행
                 node.create_subscription(PoseWithCovarianceStamped, names.ns(rid, 'amcl_pose'),
                                          lambda m, r=rid: self._on_pose(r, m), 10, callback_group=node.cb)
@@ -74,7 +75,9 @@ class RmfIo:
 
     def _on_pose(self, rid, msg):
         p = msg.pose.pose.position
-        self._poses[rid] = (p.x, p.y, time.monotonic())
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        self._poses[rid] = (p.x, p.y, yaw, time.monotonic())
 
     def ready(self) -> bool:
         """RMF task API 와 상태 중계가 둘 다 있어야 요청을 보낸다."""
@@ -97,17 +100,24 @@ class RmfIo:
         return self._active.get(rid, False)
 
     def pose(self, rid):
-        """최신 pose (x, y) · 오래됐거나 없으면 None."""
+        """최신 pose (x, y, yaw) · 오래됐거나 없으면 None."""
         if rid in self._tf:
-            p = self._tf[rid].get()
-            return p[:2] if p else None
+            return self._tf[rid].get()
         p = self._poses.get(rid)
-        return p[:2] if p and time.monotonic() - p[2] <= POSE_FRESH_SEC else None
+        return p[:3] if p and time.monotonic() - p[3] <= POSE_FRESH_SEC else None
+
+    def moving(self, rid) -> bool:
+        """odom 속도 근거 (TF 위치 소스만). amcl(Fake) 은 pose 변화로만 판정."""
+        return rid in self._tf and self._tf[rid].moving()
 
     def cancel_motion(self, rid):
         client = self._cancel.get(rid)
         if client is not None and client.service_is_ready():
             client.call_async(self._cancel_type.Request())   # 빈 요청 = 그 서버의 모든 goal
+
+
+class Pending(str):
+    """응답을 못 받은 RMF 요청 id. task_id 와 구분한다."""
 
 
 class RmfBackend:
@@ -180,7 +190,7 @@ class RmfBackend:
                         'category': 'go_to_place', 'description': {'one_of': [{'waypoint': waypoint}]}}}]}}})
             reply = self._wait(lambda: io.response(request), RESPONSE_SEC)
             if reply is None:              # 수락 여부를 모름 → 격리
-                self._unconfirmed[rid] = None
+                self._unconfirmed[rid] = Pending(request)    # 늦은 응답이 오면 다음 이동 때 회수
                 io.cancel_motion(rid)
                 return self._refuse(robot, 'RMF 응답 없음 · 예약 유지')
             if not reply.get('success'):
@@ -224,13 +234,16 @@ class RmfBackend:
         return None
 
     def _still(self, rid):
-        """STILL_SEC 동안 실행 중 goal 이 없고 최신 pose 가 안 움직이면 그 위치, 아니면 None."""
+        """STILL_SEC 동안 실행 중 goal 이 없고 최신 pose(yaw 포함) · odom 속도가 정지면 그 위치, 아니면 None."""
+        moving = getattr(self.io, 'moving', lambda _rid: False)
         start = self.io.pose(rid)
         end = time.monotonic() + STILL_SEC
         while start is not None and time.monotonic() < end:
             time.sleep(POLL)
             now = self.io.pose(rid)
-            if now is None or self.io.action_active(rid) or math.dist(start, now) > STILL_TOL_M:
+            if (now is None or self.io.action_active(rid) or moving(rid)
+                    or math.dist(start[:2], now[:2]) > STILL_TOL_M
+                    or (len(start) > 2 and abs(math.remainder(now[2] - start[2], 2 * math.pi)) > STILL_TOL_RAD)):
                 return None
         return None if self.io.action_active(rid) else start
 
@@ -239,24 +252,40 @@ class RmfBackend:
         end = time.monotonic() + STOP_CONFIRM_SEC
         while time.monotonic() < end:
             pose = self._still(robot.id)
-            if pose is not None and math.dist(pose, (x, y)) <= ARRIVE_TOL_M:
-                robot.x, robot.y = pose
+            if pose is not None and math.dist(pose[:2], (x, y)) <= ARRIVE_TOL_M:
+                robot.x, robot.y = pose[:2]
                 return True
             time.sleep(POLL)
         return False
+
+    def _release(self, rid):
+        self.node.reservations.transit.discard(rid)
+        self._unconfirmed.pop(rid, None)
 
     def _confirm_stop(self, robot, task_id) -> bool:
         """RMF 작업 종결 + move_to 종결 + pose 정지. task_id 를 모르면 (응답 유실) 확인 불가."""
         if task_id is None:
             return False
+        if isinstance(task_id, Pending):
+            reply = self.io.response(task_id)
+            if reply is None:
+                return False
+            if not reply.get('success'):        # 늦게 온 거절: 작업은 안 생겼다 → 정지만 확인
+                if self._still(robot.id) is None:
+                    return False
+                self._release(robot.id)
+                return True
+            task_id = reply['state']['booking']['id']
+            self._unconfirmed[robot.id] = task_id
+            self.io.send({'type': 'cancel_task_request', 'task_id': task_id})
+            self.io.cancel_motion(robot.id)
         end = time.monotonic() + STOP_CONFIRM_SEC
         while time.monotonic() < end:
             if self.io.status(task_id) in TERMINAL:
                 pose = self._still(robot.id)
                 if pose is not None:
-                    robot.x, robot.y = pose
-                    self.node.reservations.transit.discard(robot.id)
-                    self._unconfirmed.pop(robot.id, None)
+                    robot.x, robot.y = pose[:2]
+                    self._release(robot.id)
                     return True
             time.sleep(POLL)
         return False

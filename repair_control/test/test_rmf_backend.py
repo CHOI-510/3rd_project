@@ -136,3 +136,44 @@ def test_cancel_stops_and_raises():
         node.mover.go(robot, 'stock', check)
     assert any(p['type'] == 'cancel_task_request' for p in io.sent)
     assert not node.reservations.transit
+
+
+def quarantine_by_lost_response():
+    node, robot, io = setup(outcome='underway')
+    replies = {}
+    io.response = replies.get
+    assert node.mover.go(robot, 'stock') is False
+    assert node.reservations.transit == {'robot1'}
+    return node, robot, io, replies
+
+
+def test_late_acceptance_is_cancelled_and_released_only_after_stop(monkeypatch):
+    monkeypatch.setattr(rmf_backend, 'RESPONSE_SEC', 0.05)
+    node, robot, io, replies = quarantine_by_lost_response()
+    replies['1'] = {'success': True, 'state': {'booking': {'id': 't1'}}}
+    io.active = True
+    assert node.mover.go(robot, 'tool_rack') is False
+    assert node.reservations.transit == {'robot1'} and len(io.requests()) == 1
+    assert {'type': 'cancel_task_request', 'task_id': 't1'} in io.sent
+    io.active, io.states = False, {'t1': 'canceled'}
+    assert node.mover._confirm_stop(robot, node.mover._unconfirmed['robot1'])
+    assert not node.reservations.transit and not node.mover._unconfirmed
+
+
+def test_late_rejection_releases_only_when_still(monkeypatch):
+    monkeypatch.setattr(rmf_backend, 'RESPONSE_SEC', 0.05)
+    node, robot, io, replies = quarantine_by_lost_response()
+    pending = node.mover._unconfirmed['robot1']
+    assert not node.mover._confirm_stop(robot, pending)          # 응답 전에는 그대로
+    replies['1'] = {'success': False}
+    io.moving = lambda rid: True
+    assert not node.mover._confirm_stop(robot, pending) and node.reservations.transit
+    io.moving = lambda rid: False
+    assert node.mover._confirm_stop(robot, pending) and not node.reservations.transit
+
+
+def test_rotation_in_place_is_not_a_confirmed_stop():
+    node, robot, io = setup()
+    turns = iter(range(10_000))
+    io.pose = lambda rid: (*io.xy, next(turns) * 0.1)
+    assert node.mover._still('robot1') is None
