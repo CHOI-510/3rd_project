@@ -1,0 +1,10 @@
+*/run_*/logs/
+*/run_*/screenshots/
+*/run_*/config/
+*.db
+*.db-wal
+*.db-shm
+*.bag
+*.mcap
+*.mp4
+*.dmp

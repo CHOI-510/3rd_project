@@ -83,6 +83,10 @@ class TaskManager:
                 return t.id
         return ''
 
+    def discard(self, tid: str):
+        """DB 등록에 실패한 작업을 목록에서 뺀다 (번호는 건너뛴다)."""
+        self.tasks.pop(tid, None)
+
     def get(self, tid: str):
         return self.tasks.get(tid)
 

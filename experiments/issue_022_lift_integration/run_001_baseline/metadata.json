@@ -1,0 +1,33 @@
+{
+  "experiment": "issue_022_lift_integration",
+  "issue": 22,
+  "host": "IsaacSim01",
+  "cpu": "Intel Core Ultra 9 275HX",
+  "ram_mib": 63706,
+  "gpu": "RTX 5080 Laptop",
+  "vram_mib": 16303,
+  "os": "Ubuntu 24.04",
+  "ros": "Jazzy",
+  "isaac": "5.1",
+  "rmw": "rmw_fastrtps_cpp",
+  "ros_domain_id": 138,
+  "robots": [
+    "robot1"
+  ],
+  "equipment": [
+    "lift_1",
+    "lift_2"
+  ],
+  "backend": "Isaac PhysX + ROS String",
+  "gui": false,
+  "storage": "GPU B local",
+  "branch": "main",
+  "commit": "254c811847886df5aaf39c6d9af6219d813ec6db",
+  "dirty": true,
+  "condition": "로컬 YAML robot1만, 리프트 2대",
+  "status": "FAIL",
+  "started": "2026-12-12T14:48:56+09:00",
+  "finished": "2026-12-12T14:49:51+09:00",
+  "raw_log": "/home/rokey/3rd_project_ws/experiment-data/issue_022_lift_integration/20261212T1456-IsaacSim01/raw/issue22-p1-baseline.log",
+  "run_id": "run_001_baseline"
+}

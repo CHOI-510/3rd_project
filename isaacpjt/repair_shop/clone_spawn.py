@@ -98,7 +98,7 @@ def _retarget(layer, root_path, pairs):
     layer.Traverse(root_path, visit)
 
 
-def _disable_nodes(layer, graph_path, type_keywords):
+def _remove_clone_publishers(layer, graph_path):
     off = []
 
     def visit(path):
@@ -107,12 +107,21 @@ def _disable_nodes(layer, graph_path, type_keywords):
         prim = layer.GetPrimAtPath(path)
         attr = prim.attributes.get('node:type') if prim else None
         t = str(attr.default) if attr is not None and attr.default is not None else ''
-        if any(k in t for k in type_keywords) or path.name in ('OdomTF',):
-            prim.active = False
-            off.append(path.name)
+        if 'PublishClock' in t or path.name == 'OdomTF':
+            off.append(path)
 
     layer.Traverse(graph_path, visit)
-    return off
+    _remove_nodes(layer, off)
+    return [path.name for path in off]
+
+
+def _remove_nodes(layer, paths):
+    edit = Sdf.BatchNamespaceEdit()
+    for path in paths:
+        if layer.GetPrimAtPath(path):
+            edit.Add(path, Sdf.Path.emptyPath)
+    if not layer.Apply(edit):
+        raise RuntimeError(f'그래프 노드를 제거할 수 없습니다: {paths}')
 
 
 def build_spawn_scene(env_path, cfg):
@@ -161,7 +170,7 @@ def build_spawn_scene(env_path, cfg):
                 raise RuntimeError(f'복제 실패: {sp} → {dp}')
             _retarget(out, Sdf.Path(dp), pairs)
             if key == 'graph':
-                off = _disable_nodes(out, Sdf.Path(dp), ('PublishClock',))
+                off = _remove_clone_publishers(out, Sdf.Path(dp))
                 print(f'[spawn] {dp}: 끈 노드 {off}', flush=True)
 
         # 위치: 원본 루트 변환에 (원본 spawn → 복제 spawn) 차이를 곱한다
@@ -171,5 +180,8 @@ def build_spawn_scene(env_path, cfg):
         UsdGeom.Xformable(cprim).MakeMatrixXform().Set(local1 * delta)
         print(f"[spawn] {r['name']}: {r['prim']} · graph {r.get('graph')} · spawn {r['spawn']}", flush=True)
 
+    if cfg.get('physics_lidar'):
+        _remove_nodes(out, [Sdf.Path(r['graph']).AppendChild(name)
+                            for r in robots if r.get('graph') for name in ('Scan', 'LidarRender')])
     out.Save()
     return out_path
