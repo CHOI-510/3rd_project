@@ -51,6 +51,28 @@ TASK_STATE = {
 }
 
 
+def move_banner(equipment, eq_cfg, routes, zones):
+    """움직이는 차량 · 지게차 → 경고 문구 목록 (웹 app.js moveBanner 와 같은 규칙)."""
+    def zl(ids):
+        return ' · '.join((zones.get(z) or {}).get('label', z) for z in ids or [])
+    out = []
+    for e in equipment:
+        if e.state != EquipmentState.BUSY:
+            continue
+        c = eq_cfg.get(e.equipment_id) or {}
+        name = c.get('label', e.equipment_id)
+        op, _, target = (e.command or '').partition(' ')
+        if c.get('kind') == 'vehicle' and op in ('enter', 'exit'):
+            lift = target if op == 'enter' else e.position
+            where = (eq_cfg.get(lift) or {}).get('label', lift)
+            area = zl((routes.get('vehicle') or {}).get(lift))
+            out.append(f'🚗 {name} {where} {"입고" if op == "enter" else "출고"} 중 — {area or "차량 동선"} 접근 금지')
+        elif c.get('kind') == 'forklift':
+            what = {'goto': '부르기', 'pick': '꺼내기', 'place': '내려놓기', 'home': '복귀'}.get(op, op or '이동')
+            out.append(f'🚜 {name} {what}{f"({target})" if target else ""} 중 — {zl(routes.get("forklift")) or "지게차 구역"} 접근 금지')
+    return out
+
+
 class GuiNode(Node):
     def __init__(self):
         super().__init__('worker_gui')
@@ -116,6 +138,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node = node
         self.locs = load_locations()
         self.robot_ids = list(load_robots()['robots'])
+        eq = load_equipment()
+        self.eq_cfg, self.routes = eq.get('equipment') or {}, eq.get('routes') or {}
         self.setWindowTitle('정비소 로봇 관제 · B2')
         self.resize(1500, 840)
 
@@ -139,6 +163,15 @@ class MainWindow(QtWidgets.QMainWindow):
         top.addWidget(self.conn)
         top.addWidget(self.estop_btn)
         v.addLayout(top)
+
+        # ── 차량 · 지게차 이동 중 경고 띠 (사람 · 로봇 모두 동선에서 비켜야 함)
+        self.move_banner = QtWidgets.QLabel()
+        self.move_banner.setAlignment(QtCore.Qt.AlignCenter)
+        self.move_banner.setStyleSheet('background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ffc928,stop:1 #ffb000);'
+                                       'color:#3a2a00;font-size:16px;font-weight:800;padding:8px;'
+                                       'border:2px solid #3a2a00;border-radius:6px')
+        self.move_banner.hide()
+        v.addWidget(self.move_banner)
 
         grid = QtWidgets.QHBoxLayout()
         v.addLayout(grid, 1)
@@ -335,6 +368,9 @@ class MainWindow(QtWidgets.QMainWindow):
         s = self.node.status
         if s is None:
             return
+        lines = move_banner(getattr(s, 'equipment', []), self.eq_cfg, self.routes, self.locs.get('zones') or {})
+        self.move_banner.setText('\n'.join(lines))
+        self.move_banner.setVisible(bool(lines))
         self.conn.setText('● 관제 연결됨')
         self.conn.setStyleSheet('color:#2e9d5b;font-weight:700')
 
