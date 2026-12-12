@@ -19,7 +19,13 @@ parser.add_argument('--headless', action='store_true', help='Run without opening
 parser.add_argument('--robots', help='Comma-separated robot names from sim_config.yaml')
 parser.add_argument('--physics-lidar', action='store_true',
                     help='Use PhysX planar scans with the USD scene delegate')
+parser.add_argument('--physics-lidar-noise-sigma', type=float, default=0.0,
+                    help='Gaussian distance noise sigma in meters (PhysX lidar only; default: 0)')
 args, kit_args = parser.parse_known_args()
+if not (0.0 <= args.physics_lidar_noise_sigma < float('inf')):
+    parser.error('--physics-lidar-noise-sigma must be finite and non-negative')
+if args.physics_lidar_noise_sigma and not args.physics_lidar:
+    parser.error('--physics-lidar-noise-sigma requires --physics-lidar')
 if args.physics_lidar:
     kit_args.append('--/app/useFabricSceneDelegate=false')
 simulation_app = SimulationApp({
@@ -149,7 +155,8 @@ def main():
         stage = omni.usd.get_context().get_stage()
         for arm in arms:
             try:
-                lidars.append(PhysicsLidar(arm.link.node, stage, arm.rcfg))
+                lidars.append(PhysicsLidar(arm.link.node, stage, arm.rcfg,
+                                           noise_sigma=args.physics_lidar_noise_sigma))
             except (KeyError, ValueError) as exc:
                 print(f'[run_sim] {arm.rcfg["name"]} PhysX scan 비활성화: {exc}', flush=True)
     equipment = []

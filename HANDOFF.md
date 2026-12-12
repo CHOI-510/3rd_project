@@ -50,7 +50,15 @@ ROS_DOMAIN_ID=138 ros2 launch repair_bringup pc_a.launch.py robots:=robot1,robot
 
 - P1 IMU, wheel_states, wheel odometry, sensor EKF 및 비교 도구: 미착수.
 - P2 4대 구성 확장 및 GPU 시험 수집 자동화: 미착수. 자동 양보 4대 확장은 제외.
-- 다음 작업자는 이 브랜치의 P0 커밋을 기준으로 별도 `feat-sensor-odom` 브랜치를 만든다.
+- 센서 작업은 아래 별도 `feat-sensor-odom` 브랜치에서 이어간다.
+
+## 센서 브랜치 후속 (2026-12-12)
+
+- `feat-sensor-odom`은 P0 증거 커밋 `dd374b1`에서 분기했다.
+- P1-6 PhysX LiDAR 거리 노이즈 옵션을 추가했다. `--physics-lidar-noise-sigma` 단위는 m, 기본값은 0이며 `--physics-lidar`와 함께 쓸 때만 허용한다. 유효 range에만 Gaussian noise를 더하고 범위 초과는 `+inf`, 기존 invalid 값은 보존한다.
+- `run_20261212T142559424139Z_jeong-xps_sensor_odom_1e3f5e37`: 합성 데이터 CPU 테스트 6 passed. 시뮬레이션 수치가 아니다. 노이즈 적합/튜닝 및 PhysX 발행은 GPU_VALIDATION_PENDING.
+- 나머지 P1은 미구현이다. 저장된 `graphs.py`는 TODO이고 `build_graphs` 기본값은 false다. USD가 crate 형식이라 이 CPU 환경에서 관절 이름·순서, 바퀴 반경/위치/축 및 DotProduct 계수를 확인하지 못했다. 미확인 상수로 wheel odometry를 만들지 않았다.
+- Isaac IMU/JointState graph, 센서 launch switch, wheel odom/EKF, 비교 도구와 P2 4대 확장/시험 스크립트는 미완료다.
 
 ## 우현님께 전달
 
