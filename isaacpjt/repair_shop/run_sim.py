@@ -13,6 +13,7 @@
 import argparse
 from contextlib import ExitStack
 from importlib.util import find_spec
+from uuid import uuid4
 
 import yaml
 
@@ -21,6 +22,8 @@ from spawn import load_config, select_robots
 parser = argparse.ArgumentParser(description='Run the Isaac repair shop scene')
 parser.add_argument('--headless', action='store_true', help='Run without opening the Isaac GUI')
 parser.add_argument('--robots', help='Comma-separated robot names from sim_config.yaml')
+parser.add_argument('--navigation-robots',
+                    help='Comma-separated subset of spawned robots with navigation enabled')
 parser.add_argument('--sensor-odom', action='store_true',
                     help='Use Isaac wheel and IMU inputs with ROS sensor_odom:=true')
 parser.add_argument('--sensor-config', help='YAML mapping robot names to verified SensorInput arguments')
@@ -40,6 +43,13 @@ try:
     select_robots(cfg, args.robots)
 except ValueError as exc:
     parser.error(str(exc))
+spawned = {robot['name'] for robot in cfg['robots']}
+navigation_robots = spawned
+if args.navigation_robots is not None:
+    names = [name.strip() for name in args.navigation_robots.split(',') if name.strip()]
+    navigation_robots = set(names)
+    if not names or len(names) != len(navigation_robots) or navigation_robots - spawned:
+        parser.error('--navigation-robots must be a nonempty, unique subset of spawned robots')
 cfg['require_selected_robots'] = args.robots is not None or args.sensor_odom
 if args.sensor_odom:
     if find_spec('sensor_input') is None:
@@ -50,14 +60,14 @@ if args.sensor_odom:
     try:
         with open(args.sensor_config, encoding='utf-8') as stream:
             sensor_configs = yaml.safe_load(stream)
-        for robot in cfg['robots']:
-            settings = sensor_configs[robot['name']]
+        for name in navigation_robots:
+            settings = sensor_configs[name]
             required = {'articulation_root', 'imu_parent', 'imu_frame', 'wheel_names',
                         'angular_velocity_variance', 'linear_acceleration_variance'}
             if not isinstance(settings, dict) or not required <= settings.keys():
-                raise ValueError(f'{robot["name"]}: missing required SensorInput arguments')
+                raise ValueError(f'{name}: missing required SensorInput arguments')
             if settings.keys() - required - {'publish_hz'}:
-                raise ValueError(f'{robot["name"]}: unknown SensorInput arguments')
+                raise ValueError(f'{name}: unknown SensorInput arguments')
     except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
         parser.error(f'--sensor-config: {exc}')
 elif args.sensor_config:
@@ -71,19 +81,23 @@ simulation_app = SimulationApp({
     'extra_args': kit_args,
 })
 
-# SimulationApp 생성 이후에만 omni / isaacsim 모듈 import 가능
-from isaacsim.core.utils.extensions import enable_extension  # noqa: E402
+try:
+    # SimulationApp 생성 이후에만 omni / isaacsim 모듈 import 가능
+    from isaacsim.core.utils.extensions import enable_extension  # noqa: E402
 
-enable_extension('isaacsim.ros2.bridge')
-enable_extension('isaacsim.sensors.rtx')
-simulation_app.update()                      # bridge 가 켜진 뒤에 rclpy import (arm_link)
+    enable_extension('isaacsim.ros2.bridge')
+    enable_extension('isaacsim.sensors.rtx')
+    simulation_app.update()                      # bridge 가 켜진 뒤에 rclpy import (arm_link)
 
-import time  # noqa: E402
+    import time  # noqa: E402
 
-from arm_link import ArmLink, ArmTask, q_mul, q_rot, set_world_pose, world_pose  # noqa: E402
-from arm_motion import ArmMotion  # noqa: E402
-from graphs import build_robot_graph  # noqa: E402
-from spawn import spawn_world  # noqa: E402
+    from arm_link import ArmLink, ArmTask, q_mul, q_rot, set_world_pose, world_pose  # noqa: E402
+    from arm_motion import ArmMotion  # noqa: E402
+    from graphs import build_robot_graph  # noqa: E402
+    from spawn import spawn_world  # noqa: E402
+except BaseException:
+    simulation_app.close()
+    raise
 
 
 class RobotArm:
@@ -185,6 +199,8 @@ def main(resources):
 
         stage = get_current_stage()
         for robot in cfg['robots']:
+            if robot['name'] not in navigation_robots:
+                continue
             sensor = SensorInput(stage=stage, namespace=robot['name'], robot_prim=robot['prim'],
                                  **sensor_configs[robot['name']])
             resources.callback(sensor.close)
@@ -198,12 +214,25 @@ def main(resources):
         arm = RobotArm(world, robot, cfg)
         resources.callback(arm.link.close)
         arms.append(arm)
+    from std_msgs.msg import String
+
+    mode_publishers = []
+    drive_session = uuid4().hex
+    active_mode = 'sensor' if args.sensor_odom else 'ground_truth'
+    for arm in arms:
+        name = arm.rcfg['name']
+        publisher = arm.link.node.create_publisher(String, f'/{name}/drive_mode', 1)
+        mode = active_mode if name in navigation_robots else 'parked'
+        mode_publishers.append((publisher, String(data=f'{mode}:{drive_session}')))
+
     lidars = []
     if args.physics_lidar:
         import omni.usd
         from physics_lidar import PhysicsLidar
         stage = omni.usd.get_context().get_stage()
         for arm in arms:
+            if arm.rcfg['name'] not in navigation_robots:
+                continue
             try:
                 lidars.append(PhysicsLidar(arm.link.node, stage, arm.rcfg,
                                            noise_sigma=args.physics_lidar_noise_sigma))
@@ -238,8 +267,14 @@ def main(resources):
             step_sensors, event=IsaacEvents.POST_PHYSICS_STEP, name='navigation_sensor_input')
         resources.callback(SimulationManager.deregister_callback, callback)
 
+    next_heartbeat = 0.0
     while simulation_app.is_running():
         world.step(render=True)
+        wall = time.monotonic()
+        if wall >= next_heartbeat:
+            for publisher, message in mode_publishers:
+                publisher.publish(message)
+            next_heartbeat = wall + 0.2
         if world.is_playing():
             for a in arms:
                 a.step()

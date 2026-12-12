@@ -112,7 +112,109 @@ def test_sensor_launch_rejects_unverified_wheels(monkeypatch):
     module = load_launch('robot', monkeypatch)
     context = LaunchContext()
     context.launch_configurations.update(
-        ns='robot4', use_fake='false', fake_nav='', sensor_odom='true',
+        ns='robot4', use_fake='false', fake_nav='', sensor_odom='true', require_sim_mode='true',
         wheel_kinematics_file=str(ROOT / 'repair_navigation/params/wheel_kinematics.yaml'))
     with pytest.raises(RuntimeError, match='verified wheel_names'):
         module._setup(context)
+
+
+def test_collision_monitor_output_is_private_to_relay(monkeypatch):
+    module = load_launch('robot', monkeypatch)
+    params = ROOT / 'repair_navigation/params/nav2_params.yaml'
+    generated = Path(module._params_for('robot1', params, drive_gate=True))
+    try:
+        original = yaml.safe_load(params.read_text())['collision_monitor']['ros__parameters']
+        changed = yaml.safe_load(generated.read_text())['collision_monitor']['ros__parameters']
+        assert original['cmd_vel_out_topic'] == 'cmd_vel'
+        assert changed.pop('cmd_vel_out_topic') == 'cmd_vel_monitored'
+        original.pop('cmd_vel_out_topic')
+        assert changed == original
+    finally:
+        generated.unlink()
+
+
+@pytest.mark.parametrize('active', ['robot1,robot5', 'robot1,robot1', ''])
+def test_isaac_navigation_requires_unique_spawned_subset(active):
+    result = subprocess.run(
+        [sys.executable, str(SIM / 'run_sim.py'), '--robots', 'robot1,robot2,robot3,robot4',
+         '--navigation-robots', active], capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert 'nonempty, unique subset of spawned robots' in result.stderr
+
+
+def test_sensor_settings_are_required_before_isaac_import(tmp_path, monkeypatch):
+    (tmp_path / 'sensor_input.py').write_text('')
+    monkeypatch.setenv('PYTHONPATH', str(tmp_path))
+    result = subprocess.run(
+        [sys.executable, str(SIM / 'run_sim.py'), '--sensor-odom'], capture_output=True,
+        text=True, check=False)
+    assert result.returncode == 2
+    assert 'requires --sensor-config' in result.stderr
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_sensor_lifecycle_closes_resources_in_order(tmp_path, monkeypatch, fail):
+    import runpy
+    from importlib.machinery import ModuleSpec
+    from types import ModuleType, SimpleNamespace
+    from unittest.mock import Mock
+
+    import spawn
+
+    events = []
+
+    def stub(name, **attrs):
+        module = ModuleType(name)
+        module.__spec__ = ModuleSpec(name, loader=None)
+        module.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, module)
+
+    app = Mock()
+    app.close.side_effect = lambda: events.append('kit close')
+    app.is_running.side_effect = [True, False]
+    world = Mock(current_time=1.0)
+    world.is_playing.return_value = False
+    world.reset.side_effect = lambda: events.append('world reset')
+    monkeypatch.setattr(spawn, 'spawn_world', lambda _: world)
+    monkeypatch.setattr(spawn, 'load_config', lambda: {
+        'robots': [{'name': name, 'prim': f'/{name}'} for name in ('robot1', 'robot2')]})
+    stub('isaacsim', SimulationApp=lambda _: app)
+    stub('isaacsim.core.utils.extensions', enable_extension=Mock())
+    stub('isaacsim.core.utils.stage', get_current_stage=Mock())
+    manager = Mock()
+    manager.deregister_callback.side_effect = lambda _: events.append('remove callback')
+    stub('isaacsim.core.simulation_manager', SimulationManager=manager,
+         IsaacEvents=SimpleNamespace(POST_PHYSICS_STEP='post'))
+    arm = Mock()
+    arm.close.side_effect = lambda: events.append('arm close')
+    stub('arm_link', ArmLink=lambda _: arm, ArmTask=Mock(), q_mul=Mock(), q_rot=Mock(),
+         set_world_pose=Mock(), world_pose=Mock())
+    stub('arm_motion', ArmMotion=Mock())
+
+    def sensor(namespace, **_kwargs):
+        if fail and namespace == 'robot2':
+            raise RuntimeError('invalid test prim')
+        instance = Mock()
+        instance.close.side_effect = lambda: events.append(f'close {namespace}')
+        instance.reset.side_effect = lambda: events.append(f'reset {namespace}')
+        return instance
+
+    stub('sensor_input', SensorInput=sensor)
+    settings = dict(articulation_root='/test', imu_parent='/test', imu_frame='base_link',
+                    wheel_names=['w1', 'w2', 'w3', 'w4'], angular_velocity_variance=[1] * 3,
+                    linear_acceleration_variance=[1] * 3)
+    config = tmp_path / 'verified.yaml'
+    config.write_text(yaml.safe_dump({'robot1': settings, 'robot2': settings}))
+    entry = SIM / 'run_sim.py'
+    monkeypatch.setattr(sys, 'argv', [str(entry), '--sensor-odom', '--sensor-config', str(config)])
+    if fail:
+        with pytest.raises(RuntimeError, match='invalid test prim'):
+            runpy.run_path(str(entry), run_name='__main__')
+        assert events == ['close robot1', 'kit close']
+        manager.register_callback.assert_not_called()
+    else:
+        runpy.run_path(str(entry), run_name='__main__')
+        assert events == ['world reset', 'reset robot1', 'reset robot2', 'remove callback',
+                          'arm close', 'arm close', 'close robot2', 'close robot1', 'kit close']
+        manager.register_callback.assert_called_once()
+        manager.deregister_callback.assert_called_once()

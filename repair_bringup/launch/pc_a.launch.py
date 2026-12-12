@@ -23,7 +23,8 @@ from repair_common.config_loader import load_robots
 def generate_launch_description():
     robot_launch = os.path.join(get_package_share_directory('repair_bringup'), 'launch', 'robot.launch.py')
     args = ('use_fake', 'fake_nav', 'fake_manip', 'encounter_yield',
-            'sensor_odom', 'wheel_kinematics_file', 'use_sim_time', 'scan_refine')
+            'sensor_odom', 'wheel_kinematics_file', 'use_sim_time', 'scan_refine',
+            'require_sim_mode', 'sensor_freshness_sec')
 
     def robots(context):
         all_ids = list(load_robots()['robots'])
@@ -68,6 +69,8 @@ def generate_launch_description():
         DeclareLaunchArgument('fake_manip', default_value=''),
         DeclareLaunchArgument('encounter_yield', default_value='false'),
         DeclareLaunchArgument('encounter_safety_verified', default_value='false'),
+        DeclareLaunchArgument('require_sim_mode', default_value='true'),
+        DeclareLaunchArgument('sensor_freshness_sec', default_value='0.35'),
         DeclareLaunchArgument('sensor_odom', default_value='false'),
         DeclareLaunchArgument(
             'wheel_kinematics_file',

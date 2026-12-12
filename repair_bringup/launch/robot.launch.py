@@ -3,6 +3,7 @@
   ros2 launch repair_bringup robot.launch.py ns:=robot1 use_fake:=true
   부분 fake (통합 날 단계별 확인): fake_nav:=true 또는 fake_manip:=true
 """
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -24,10 +25,13 @@ from launch_ros.parameter_descriptions import ParameterValue
 from repair_common.config_loader import load_locations, load_robots, location_xyyaw
 
 
-def _params_for(ns: str, src: Path) -> str:
+def _params_for(ns: str, src: Path, drive_gate=False) -> str:
     """nav2_params.yaml 의 AMCL 초기 위치를 그 로봇의 충전소(robots.yaml home)로 바꾼 사본.
     파일 하나를 4대가 같이 쓰면 robot2~4 도 robot1 자리(charge_A)에서 시작한다고 믿어 측위가 깨진다."""
     params = yaml.safe_load(src.read_text(encoding='utf-8'))
+    if drive_gate:
+        monitor = params['collision_monitor']['ros__parameters']
+        monitor['cmd_vel_out_topic'] = 'cmd_vel_monitored'
     home = load_robots()['robots'].get(ns, {}).get('home')
     if home:
         x, y, yaw = location_xyyaw(load_locations(), home)
@@ -51,6 +55,12 @@ def _setup(context):
         v = LaunchConfiguration(name).perform(context).lower()
         return fake if v == '' else v == 'true'
 
+    sensor_mode = LaunchConfiguration('sensor_odom').perform(context).lower()
+    if sensor_mode not in ('true', 'false'):
+        raise RuntimeError('sensor_odom must be true or false')
+    sensor_odom = sensor_mode == 'true'
+    if sensor_odom and flag('fake_nav'):
+        raise RuntimeError('sensor_odom requires real navigation')
     actions = []
     nodes = []
     if flag('fake_nav'):
@@ -58,27 +68,35 @@ def _setup(context):
     else:
         nav2 = Path(get_package_share_directory('nav2_bringup'))
         navigation = Path(get_package_share_directory('repair_navigation'))
-        sensor_odom = LaunchConfiguration('sensor_odom').perform(context).lower() == 'true'
+        require_mode = LaunchConfiguration('require_sim_mode').perform(context).lower() == 'true'
+        wheel_names = ['']
         ekf_config = navigation / 'params/ekf_sensor.yaml' if sensor_odom else navigation / 'params/ekf.yaml'
         if sensor_odom:
             actions.append(LogInfo(msg=f'[{ns}] sensor_odom requires matching Isaac --sensor-odom '
-                                       'or external sensor publishers. Ground Truth odom is ignored.'))
+                                       'and fresh IMU, wheels, EKF and TF.'))
             wheel_config_path = Path(LaunchConfiguration('wheel_kinematics_file').perform(context))
             wheel_document = yaml.safe_load(wheel_config_path.read_text(encoding='utf-8')) or {}
             wheel_params = (wheel_document.get('/**') or {}).get('ros__parameters') or {}
             wheel_names = wheel_params.get('wheel_names') or []
             matrix = wheel_params.get('wheel_rate_matrix') or []
             if (len(wheel_names) != 4 or len(set(wheel_names)) != 4
-                    or any(not name for name in wheel_names) or len(matrix) != 12):
+                    or any(not isinstance(name, str) or not name for name in wheel_names)
+                    or len(matrix) != 12
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in matrix)):
                 raise RuntimeError(
                     f'sensor_odom requires four verified wheel_names and a row-major 12-value '
                     f'wheel_rate_matrix in {wheel_config_path}')
+            if sim_time.perform(context).lower() != 'true':
+                raise RuntimeError('Isaac sensor_odom requires use_sim_time:=true')
+            if flag('encounter_yield'):
+                raise RuntimeError('Sensor drive does not support encounter_yield')
             nodes.append(Node(
                 package='repair_navigation', executable='wheel_odometry', output='screen',
                 parameters=[str(wheel_config_path), {'use_sim_time': sim_time_parameter}],
             ))
         # Nav2 owns its namespace and remaps /tf and /tf_static to relative names.
-        params_file = _params_for(ns, navigation / 'params/nav2_params.yaml')
+        params_file = _params_for(ns, navigation / 'params/nav2_params.yaml', drive_gate=True)
 
         def remove_params(_context):
             Path(params_file).unlink(missing_ok=True)
@@ -110,6 +128,12 @@ def _setup(context):
                 package='repair_navigation', executable='move_to_server', output='screen',
                 parameters=[{
                     'use_sim_time': sim_time_parameter,
+                    'drive_gate': True,
+                    'sensor_odom': sensor_odom,
+                    'require_sim_mode': require_mode,
+                    'sensor_wheel_names': wheel_names,
+                    'sensor_freshness_sec': ParameterValue(
+                        LaunchConfiguration('sensor_freshness_sec'), value_type=float),
                     'scan_refine': ParameterValue(LaunchConfiguration('scan_refine'), value_type=bool),
                     'encounter_yield': ParameterValue(LaunchConfiguration('encounter_yield'), value_type=bool),
                 }],
@@ -132,6 +156,8 @@ def generate_launch_description():
         DeclareLaunchArgument('fake_manip', default_value=''),
         DeclareLaunchArgument('scan_refine', default_value='false'),
         DeclareLaunchArgument('encounter_yield', default_value='false'),
+        DeclareLaunchArgument('require_sim_mode', default_value='true'),
+        DeclareLaunchArgument('sensor_freshness_sec', default_value='0.35'),
         DeclareLaunchArgument('sensor_odom', default_value='false'),
         DeclareLaunchArgument(
             'wheel_kinematics_file',
