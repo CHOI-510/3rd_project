@@ -78,6 +78,10 @@ class RequestLedger:
                       "released_at=?, updated_at=? WHERE request_id=? AND released_at IS NULL",
                       (final_status, now, now, key))
 
+    def by_booking(self, scope, booking_id):
+        rows = self.db._all('SELECT * FROM rmf_requests WHERE scope=? AND booking_id=?', (scope, booking_id))
+        return rows[0] if rows else None
+
     def released_count(self, prefix) -> int:
         return len(self.db._all('SELECT 1 FROM rmf_requests WHERE substr(request_id,1,?)=? '
                                 'AND released_at IS NOT NULL', (len(prefix), prefix)))

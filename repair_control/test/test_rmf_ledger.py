@@ -1,4 +1,6 @@
 """RMF 요청 원장 연결: 전송 전 기록 · 한 번만 전송 · 재시작(crash window) 뒤 격리와 조건부 해제."""
+import json
+
 import pytest
 from fakes import FakeNode
 from test_rmf_backend import Io
@@ -234,3 +236,33 @@ def test_v3_ledger_file_gains_the_task_id_column(tmp_path):
     db = RepairDB(str(tmp_path / 'r.db'))
     assert db.schema_version == 4
     assert RequestLedger(db).register('k', PAYLOAD, 's', 'robot1', 'stock', 'T001')
+
+
+def test_replay_of_a_finished_booking_is_cancelled_and_blocks_until_stopped(tmp_path):
+    node, robot, io = control(tmp_path / 'r.db')
+    assert node.mover.go(robot, 'stock')
+    wire = rows(node)[0]['wire_request_id']
+    io.states[wire] = 'underway'                      # 원장 밖에서 같은 id 가 다시 전송됨
+    io.on_replay(wire)
+    assert {'type': 'cancel_task_request', 'task_id': wire} in io.sent
+    ok, _ = node.reservations.lock_zones(['lane_lift_1'], 'car_1', [])
+    assert not ok
+    assert node.mover.go(robot, 'tool_rack') is False and len(io.requests()) == 1
+    io.states[wire] = 'canceled'
+    assert node.mover.go(robot, 'tool_rack') and not node.reservations.transit
+
+
+def test_only_a_newer_start_time_counts_as_a_replay():
+    io = rmf_backend.RmfIo.__new__(rmf_backend.RmfIo)
+    io._tasks, io._labels, io._finished, seen = {}, {}, {}, []
+    io.on_replay = seen.append
+
+    def state(status, start):
+        msg = type('M', (), {'data': json.dumps({'booking': {'id': 't'}, 'status': status,
+                                                  'unix_millis_start_time': start})})
+        io._on_task(msg)
+    for status, start in (('underway', 100), ('completed', 100), ('underway', 100)):
+        state(status, start)
+    assert not seen
+    state('underway', 200)
+    assert seen == ['t']

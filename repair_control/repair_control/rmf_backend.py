@@ -7,6 +7,8 @@
 취소 · 비상정지 · 시간 초과 = RMF cancel + move_to 전체 cancel → 정지가 확인될 때까지 예약 유지.
 요청은 보내기 전에 원장(repair_database.request_ledger)에 남긴다. 관제를 다시 켰을 때 닫히지 않은 요청이 있으면
 그 로봇은 transit · 목적지 예약을 다시 잡고, 취소를 보낸 뒤 종결 · 정지 확인 전에는 새 요청을 보내지 않는다.
+원장 밖에서 같은 id 를 다시 publish 하면 RMF 가 또 실행한다. DDS 발행은 막을 수 없어, 끝난 booking 이 다시 시작되면
+감지해 취소하고 정지 확인까지 모든 RMF 이동 · 동선 구역 잠금을 보류한다 (사후 차단).
 rmf_task_msgs 는 여기서만 import → RMF 가 없는 PC 에서도 기본(fsm) 빌드 · 실행은 그대로.
 """
 import fcntl
@@ -55,7 +57,8 @@ class RmfIo:
         self._request_type, self._cancel_type = ApiRequest, CancelGoal
         latched = QoSProfile(depth=50, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._responses, self._tasks, self._active, self._poses = {}, {}, {}, {}
-        self._labels = {}
+        self._labels, self._finished = {}, {}
+        self.on_replay = None             # f(booking_id): 끝난 booking 이 다시 시작됨
         self._cancel = {}
         self._tf = {}
         self._pub = node.create_publisher(ApiRequest, '/task_api_requests', latched)
@@ -80,8 +83,14 @@ class RmfIo:
 
     def _on_task(self, msg):
         data = json.loads(msg.data)
-        self._tasks[data['booking']['id']] = data.get('status', '')
-        self._labels[data['booking']['id']] = data['booking'].get('labels') or []
+        task_id, status = data['booking']['id'], data.get('status', '')
+        self._tasks[task_id] = status
+        self._labels[task_id] = data['booking'].get('labels') or []
+        start = data.get('unix_millis_start_time') or 0
+        if status in TERMINAL:
+            self._finished[task_id] = max(start, self._finished.get(task_id, 0))
+        elif status and task_id in self._finished and start > self._finished[task_id] and self.on_replay:
+            self.on_replay(task_id)       # 시작 시각이 더 새로운 실행 = 늦게 온 옛 상태가 아니라 재실행
 
     def _on_status(self, rid, msg):
         self._active[rid] = any(s.status in (1, 2, 3) for s in msg.status_list)   # accepted · executing · canceling
@@ -145,6 +154,7 @@ class RmfBackend:
         self.fleet, self.waypoints, self.timeout = 'repair', {}, 300.0
         self.ledger, self.scope = None, ''
         self._keys, self._orphans, self._lock_file = {}, set(), None
+        self._replays = {}                 # robot_id → 다시 실행된 booking
         source, use_ledger = 'amcl', True
         try:
             declare = getattr(node, 'declare_parameter', None)
@@ -169,6 +179,7 @@ class RmfBackend:
                 self.ledger = RequestLedger(db)
                 self.scope = f'{self.fleet}:{os.environ.get("ROS_DOMAIN_ID", "0")}'
                 self._restore()
+                self.io.on_replay = self._on_replay
         except Exception as error:         # RMF 메시지 없음 등 → 이동은 전부 거절 (fail-closed)
             self.io = None
             node.events.error(f'move_backend:=rmf 사용 불가: {error}')
@@ -191,6 +202,31 @@ class RmfBackend:
                                    robot_id=rid)
         if self._orphans:
             threading.Thread(target=self._cancel_orphans, daemon=True).start()
+
+    def _on_replay(self, booking):
+        row = self.ledger.by_booking(self.scope, booking)
+        if row is None or row['released_at'] is None:
+            return
+        rid = row['robot_id']
+        self._replays[rid] = booking
+        self.node.reservations.hold_transit(f'{rid}:replay')
+        self.node.events.error(f'RMF 작업 재실행 감지 {booking} (원장 밖의 같은 id 전송) → 취소 · 격리', robot_id=rid)
+        self.io.send({'type': 'cancel_task_request', 'task_id': booking})
+        self.io.cancel_motion(rid)
+
+    def _confirm_replay(self, robot) -> bool:
+        booking = self._replays[robot.id]
+        end = time.monotonic() + STOP_CONFIRM_SEC
+        while time.monotonic() < end:
+            if self.io.status(booking) in TERMINAL:
+                pose = self._still(robot.id)
+                if pose is not None:
+                    robot.x, robot.y = pose[:2]
+                    self.node.reservations.transit.discard(f'{robot.id}:replay')
+                    self._replays.pop(robot.id, None)
+                    return True
+            time.sleep(POLL)
+        return False
 
     def close(self):
         if self._lock_file:
@@ -259,6 +295,9 @@ class RmfBackend:
             return self._refuse(robot, '팔 상태 확인 필요')
         if rid in self._unconfirmed and not self._confirm_stop(robot, self._unconfirmed[rid]):
             return self._refuse(robot, '이전 이동의 정지가 확인되지 않음')
+        for other in list(self._replays):     # 어느 로봇의 재실행이든 정지 확인 전에는 보류 (동시 이동 1대)
+            if not self._confirm_replay(self.node.robots[other]):
+                return self._refuse(robot, f'{other} 의 재실행 작업 정지가 확인되지 않음')
         if not io.ready():
             return self._refuse(robot, 'RMF task API 또는 상태 중계 없음')
         if io.pose(rid) is None:
