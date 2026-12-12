@@ -42,12 +42,17 @@ def main():
         clock_publisher.publish(message)
         assert spin_until(lambda: wheel.get_clock().now().nanoseconds == seconds * 10**9)
 
-    def send(seconds, nanoseconds, expect=True):
+    def send(seconds, nanoseconds, expect=True, twist=(1.0, 0.0, 0.0), bad_joint=False):
         message = JointState()
         message.header.stamp.sec = seconds
         message.header.stamp.nanosec = nanoseconds
         message.name = names[::-1]
-        message.velocity = [10.0] * 4
+        message.velocity = [
+            sum(value * axis for value, axis in zip(matrix[i:i + 3], twist))
+            for i in (9, 6, 3, 0)
+        ]
+        if bad_joint:
+            message.name[0] = 'unexpected_joint'
         initial_count = len(received)
         publisher.publish(message)
         observed = spin_until(lambda: len(received) > initial_count)
@@ -74,6 +79,17 @@ def main():
             send(102, 100_000_000)
             assert math.isclose(received[-1].pose.pose.position.x, 0.2, abs_tol=1e-9)
             print('Synthetic: gap skipped and sampling recovered without integrating the gap')
+            motions = [(-1.0, 0.0, 0.0), (0.0, 0.4, 0.0), (0.0, -0.4, 0.0),
+                       (0.0, 0.0, -0.5), (0.0, 0.0, 0.5), (0.3, -0.2, 0.4)]
+            for index, expected in enumerate(motions, 2):
+                send(102, index * 100_000_000, twist=expected)
+                actual = received[-1].twist.twist
+                assert all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(
+                    (actual.linear.x, actual.linear.y, actual.angular.z), expected))
+            send(102, 800_000_000, expect=False, bad_joint=True)
+            send(101, 100_000_000, expect=False)
+            send(102, 900_000_000)
+            print('Synthetic: six directional/mixed twists, bad joint and stale stamp verified')
     finally:
         probe.destroy_node()
         wheel.destroy_node()
